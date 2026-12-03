@@ -2,7 +2,7 @@
 
 **Audience:** the developer who will connect the physical printers to QPrint.
 
-**Goal:** build the Windows-side printing agent (recommended: Python) and the small set of backend APIs it needs, so a paid, queued job can be claimed, downloaded, printed, and tracked safely.
+**Goal:** build on the first Windows PDF workflow so shops can run and maintain it reliably.
 
 The web app is at `web/`. The local service must live in its own folder/repo (for example `agent/`) and be built separately from Next.js.
 
@@ -13,23 +13,25 @@ The web app is at `web/`. The local service must live in its own folder/repo (fo
 Implemented in the web app:
 
 - Shop owner registration/login and shop-scoped sessions.
-- Shop active/inactive toggle and priority printing toggle.
+- Shop open/closed toggle.
 - Services and per-color pricing (Document Printing, per page).
-- Customer order creation with multi-file upload, per-file page ranges, copies, paper size, orientation, color mode, and priority.
+- Customer order creation with multi-file upload, per-file page ranges, copies, paper size, orientation, and color mode.
 - Server-side price calculation and order snapshot (`print_jobs`, `print_job_items`, `payments`, `transactions`).
 - QR token generation (hash stored only), QR scanner, payment confirmation.
 - Payment confirmation moves a job from `awaiting_payment` to `queued` and writes the queue history.
-- Owner queue page read model (priority first, then FIFO).
+- Live owner and counter queue with a Windows spooler reader. Active jobs appear above waiting jobs ordered by payment time.
+- Owner-approved browser pairing, paid file downloads, and manual Windows job linking when the driver omits the order code.
+- Staff confirmation that a printed job is ready for pickup.
+- **Print next** for a single connected Windows printer per shop, selected PDF pages, and review before retrying uncertain sends.
+- Private customer tracking and a counter display of order codes and statuses.
 - Owner dashboard, orders, scanner, services, queue pages.
 
 Not built yet:
 
 - Device registration/activation page and APIs.
 - Printer management page and APIs.
-- Agent authentication, heartbeat, job claim, document download, status reporting.
-- The Python local printing service itself.
-- Owner confirmation of actual print completion/ready-for-pickup.
-- Any real printer status display.
+- A managed Windows service installation and support for multiple devices and printers.
+- Automatic verification that the printer produced the physical output.
 
 Relevant tables already exist: `shop_devices`, `printers`, `print_jobs`, `documents`, `print_settings`, `print_job_items`, `print_attempts`, `job_status_history`, `transactions`.
 
@@ -37,18 +39,17 @@ Relevant tables already exist: `shop_devices`, `printers`, `print_jobs`, `docume
 
 ---
 
-## 2. Target end-to-end flow
+## 2. Current PDF workflow
 
 ```
 Customer uploads  ->  order created (awaiting_payment)
-Customer gets QR  ->  owner scans QR, records cash/GCash
+Customer gets QR  ->  customer presents QR, staff records cash/GCash
 Backend confirms  ->  job status = queued, paid_at set
-Python agent      ->  heartbeat + poll/claim
-Backend claim     ->  locks job, job status = printing, creates print_attempts row
-Agent downloads   ->  authorized document bytes + settings
-Agent prints      ->  Windows Print Spooler on the shop PC
-Agent reports     ->  submitted / printed / failed + spooler job id
-Owner/browser     ->  sees live status, marks ready_for_pickup/completed
+Staff             ->  chooses Print next
+Windows reader    ->  claims one dispatch, downloads the selected PDF and settings
+Backend           ->  authorizes one send and sets the job status to printing
+Windows reader    ->  reports submitted, failed before send, or uncertain
+Staff             ->  checks the output, marks the order ready for pickup
 ```
 
 Architecture rules from `workflow.md`:
@@ -57,21 +58,17 @@ Architecture rules from `workflow.md`:
 - The agent must not manage customers, prices, payments, or QR tokens.
 - Successful spooler submission is **not** proof paper came out.
 - One shop may have several devices and printers, but data must stay scoped to that shop.
-- Priority jobs print first; a job already printing is never interrupted; FIFO inside each priority class.
+- Process waiting jobs in payment order and let the current job finish.
 
 ---
 
 ## 3. Blockers to fix before (or while) building the agent
 
-### 3.1 Document expiry deletes paid jobs
+### 3.1 Document retention
 
-`web/lib/document-cleanup.ts` sets `documents.expires_at` to **30 minutes after order creation** and deletes files past that time. Payment confirmation does **not** extend it. A job paid after 30 minutes (or printed later) has no file.
+New orders have a **24-hour payment window**. Both payment confirmation routes extend available files to at least **24 hours from payment** in the same transaction that queues the job. The cleanup worker checks the current deadline before deleting each file.
 
-Fix before the agent can rely on files:
-
-- On payment confirmation, extend `documents.expires_at` (for example +24 hours), or stop expiring documents for `queued`/`printing` jobs.
-- Keep a retention policy for completed/cancelled jobs.
-- Update `web/app/api/owner/payments/confirm/route.ts` inside the same transaction.
+The printing agent will need to handle missing or expired files when claiming older jobs and coordinate retention with completion and cancellation.
 
 ### 3.2 Schema gaps for devices and printers
 
@@ -92,16 +89,9 @@ ALTER TABLE print_attempts
 
 `device_identifier` is already unique. Decide whether a device can be reassigned to another shop (currently no).
 
-### 3.3 Uploaded files are not all print-ready
+### 3.3 Additional file formats
 
-`web/app/api/orders/route.ts` accepts `.pdf`, `.doc`, `.docx`, `.jpg`, `.jpeg`, `.png`, `.webm` and stores the original bytes. The agent must not send random formats to the spooler.
-
-Decide and document who normalizes to PDF. Recommended: the agent creates a temporary, flattened PDF per job:
-
-- PDF: copy selected pages.
-- DOC/DOCX: LibreOffice headless (`soffice --headless --convert-to pdf`) — note page ranges are approximate for DOCX.
-- JPG/PNG: wrap in a PDF page sized to the selected paper.
-- WebM: reject for printing (show “unsupported for printing”) unless a separate frame-extraction feature is approved.
+New orders accept PDFs. The preview, order validation, and dispatch share the selected-page preparation code. Older non-PDF orders can still use the manual file downloads. Any additional format needs reliable conversion to PDF before payment.
 
 ### 3.4 Completion semantics
 
@@ -112,9 +102,9 @@ Define when a job becomes `ready_for_pickup`:
 
 Whichever is chosen, keep `print_attempts.status` and `job_status_history` as the audit trail.
 
-### 3.5 Pairing/auth model must be chosen
+### 3.5 Reader pairing
 
-Recommended: owner creates a one-time pairing code; the agent exchanges it for a device token; only the token hash is stored. Do not reuse owner sessions or QR tokens for the agent.
+The Windows reader opens the owner approval page and receives its shop-scoped credential after approval. The server stores the credential hash. An attempt lease authorizes access to the selected PDF and a single send. For multi-device shops, give each device a separate credential.
 
 ---
 
@@ -128,55 +118,21 @@ General rules:
 - Use parameterized SQL and transactions.
 - Return consistent JSON: `{ error }` with 4xx/5xx; never fake success.
 - Make state-changing calls idempotent where retries are possible.
-- Store only hashes of pairing codes and device tokens.
+- Store hashes of pairing requests and device credentials.
 - Use constant-time comparison (`timingSafeEqual`).
 - Add rate limiting/backoff guidance for claim/heartbeat.
 
 ### 4.1 Owner: devices
 
-`POST /api/owner/devices/pairing` (owner session)
-
-```json
-{ "deviceName": "Front counter PC" }
-```
-
-Response:
-
-```json
-{ "deviceId": 12, "pairingCode": "QP-7F3K-92AD", "expiresAt": "2026-11-20T10:15:00.000Z" }
-```
-
-- Creates a `shop_devices` row in `unknown`/inactive-until-activated state for the owner’s shop.
-- Stores `sha256(pairingCode)` and a 10-minute expiry.
-- Owner UI displays the code; never show the device token.
+Keep pairing in the owner approval page as support for multiple printers is added. Bind each approved device to the signed-in owner's shop.
 
 `GET /api/owner/devices` — list devices with name, identifier, OS, version, status, last heartbeat, activated.
 
 `PATCH /api/owner/devices/:id` — rename, activate/deactivate, revoke token.
 
-### 4.2 Agent: activation
+### 4.2 Agent activation
 
-`POST /api/agent/activate` (no bearer token)
-
-```json
-{
-  "pairingCode": "QP-7F3K-92AD",
-  "deviceIdentifier": "sha256-of-windows-machine-guid",
-  "deviceName": "Front counter PC",
-  "operatingSystem": "Windows 11",
-  "agentVersion": "0.1.0"
-}
-```
-
-Response (shown once, agent stores securely):
-
-```json
-{ "deviceId": 12, "shopId": 3, "deviceToken": "base64url-32-bytes", "serverTime": "..." }
-```
-
-- Validate code hash + expiry + unused + shop match.
-- Set `device_token_hash`, `activated_at`, clear the pairing fields, `connection_status = 'connected'`.
-- A device that is deactivated must be rejected on every route.
+Build on `/api/agent/pairing` and `/owner/queue/pair` for additional devices. The reader opens the browser approval page, waits for approval, then stores its credential securely and starts reporting. Deactivating a device revokes its credential for agent requests.
 
 ### 4.3 Agent: heartbeat
 
@@ -229,12 +185,12 @@ Transaction outline (MySQL 8):
 ```sql
 START TRANSACTION;
 
-SELECT id, job_code, print_type, paid_at
+SELECT id, job_code, paid_at
 FROM print_jobs
 WHERE shop_id = ?
   AND status = 'queued'
   AND paid_at IS NOT NULL
-ORDER BY (print_type = 'priority') DESC, paid_at ASC, id ASC
+ORDER BY paid_at ASC, id ASC
 LIMIT 1
 FOR UPDATE SKIP LOCKED;
 
@@ -262,7 +218,6 @@ Response payload must include everything the agent needs:
   "jobCode": "QP-ABC123",
   "attemptId": 88,
   "jobToken": "signed-short-lived-token",
-  "printType": "priority",
   "settings": { "paperSize": "A4", "colorMode": "black_white", "copies": 2, "orientation": "portrait" },
   "printerId": 4,
   "documents": [
@@ -373,7 +328,7 @@ Recommended dependencies: `requests`, `pywin32`, `pypdf`, `Pillow`; optional `do
 
 - Prefer Windows Credential Manager or DPAPI over plaintext tokens.
 - Restrict file ACLs to the service account.
-- Never log the token or pairing code.
+- Keep device credentials out of logs.
 - Verify TLS certificates; do not disable verification.
 - One agent instance per machine; use a named mutex or lock file.
 
@@ -421,7 +376,7 @@ Do not run two print jobs at once on the same printer unless explicitly designed
 ## 6. Security checklist
 
 - [ ] Device tokens are random (≥32 bytes), hashed at rest, shown once, revocable, and never returned by read APIs.
-- [ ] Pairing codes are one-time, short-lived, hashed, and rate-limited.
+- [ ] Pairing requests expire and require owner approval.
 - [ ] Every agent request resolves the shop from the device, not from request data.
 - [ ] Every document download verifies device → shop → job → attempt → document.
 - [ ] Files stay outside `public/`; path traversal is blocked.
@@ -437,10 +392,10 @@ Do not run two print jobs at once on the same printer unless explicitly designed
 
 ## 7. Test plan
 
-1. **Pairing:** create device, activate with code, reject reused/expired codes, revoke and confirm 401.
+1. **Pairing** Approve the reader in the browser, verify expired requests are rejected, and confirm that a revoked credential returns 401.
 2. **Heartbeat:** device shows connected, then disconnected after the timeout.
 3. **Printer sync:** add/remove/rename a printer on Windows and confirm QPrint updates; historical attempts keep their printer row.
-4. **Claim ordering:** create standard and priority paid jobs; priority claims first; FIFO inside each class; a `printing` job is never claimed.
+4. **Claim ordering** Verify that paid jobs are claimed oldest-payment-first, with ascending job ID for ties. Check that a `printing` job cannot be claimed again.
 5. **Concurrency:** two agents (or two threads) claim simultaneously; exactly one gets the job.
 6. **Documents:** page ranges print only selected pages; multi-file job prints all files in order; copies are correct; DOCX/JPG/PNG convert; WebM is rejected cleanly.
 7. **Status:** submitted → printed/failed updates attempt, job, and history; duplicate events do not duplicate rows.

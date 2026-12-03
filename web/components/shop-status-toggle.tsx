@@ -11,7 +11,7 @@ export default function ShopStatusToggle({ initialActive }: { initialActive: boo
 
   async function toggle() {
     const nextActive = !active;
-    if (active && !window.confirm("Turn off your shop? Customers won't see it or be able to place new orders until you turn it back on.")) {
+    if (active && !window.confirm("Close your shop to new orders? It will be hidden from customers until you reopen it.")) {
       return;
     }
     setBusy(true);
@@ -41,10 +41,10 @@ export default function ShopStatusToggle({ initialActive }: { initialActive: boo
         onClick={toggle}
         disabled={busy}
         aria-pressed={active}
-        title={active ? "Your shop is visible to customers. Click to turn it off." : "Your shop is hidden from customers. Click to turn it on."}
+        title={active ? "Close your shop to new orders." : "Open your shop to new orders."}
       >
         <span className="shop-status-switch" aria-hidden="true"><i /></span>
-        <span className="shop-status-label">{busy ? "Saving…" : active ? "Shop active" : "Shop inactive"}</span>
+        <span className="shop-status-label">{busy ? "Saving…" : active ? "Shop open" : "Shop closed"}</span>
       </button>
       {error && <span className="shop-status-error" role="alert">{error}</span>}
     </div>

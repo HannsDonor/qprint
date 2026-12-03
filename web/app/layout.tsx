@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import "./register.css";
-import "./owner-services.css";
+import "./interface.css";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -15,9 +14,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "QPrint — Local printing, made simple",
+  title: "QPrint",
   description:
-    "Upload your document, choose a nearby print shop, and collect your prints with a simple QR code.",
+    "Upload your documents and use one order QR at any participating QPrint shop.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -4,7 +4,7 @@ import { getIronSession, type SessionOptions } from "iron-session";
 
 export type OwnerSession = {
   userId?: number;
-  role?: "shop_owner";
+  role?: "shop_owner" | "shop_counter";
   fullName?: string;
 };
 
@@ -32,4 +32,8 @@ function options(): SessionOptions {
 
 export async function getOwnerSession() {
   return getIronSession<OwnerSession>(await cookies(), options());
+}
+
+export function canOperateCounter(session: OwnerSession): session is OwnerSession & { userId: number; role: "shop_owner" | "shop_counter" } {
+  return Boolean(session.userId && (session.role === "shop_owner" || session.role === "shop_counter"));
 }

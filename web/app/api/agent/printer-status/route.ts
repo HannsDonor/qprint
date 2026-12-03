@@ -1,0 +1,87 @@
+import { NextResponse } from "next/server";
+import type { ResultSetHeader, RowDataPacket } from "mysql2";
+import { db } from "@/lib/db";
+import { printerTokenHash, readPrinterReport } from "@/lib/printer-monitor";
+
+const maxReportBytes = 40_000;
+
+export async function POST(request: Request) {
+  const token = request.headers.get("authorization")?.match(/^Bearer ([\w-]{43})$/)?.[1];
+  if (!token) return NextResponse.json({ error: "A printer reader token is required." }, { status: 401 });
+  if (Number(request.headers.get("content-length")) > maxReportBytes) return NextResponse.json({ error: "Printer report is too large." }, { status: 413 });
+
+  const report = await parseReport(request);
+  if (report === "too large") return NextResponse.json({ error: "Printer report is too large." }, { status: 413 });
+  if (!report) return NextResponse.json({ error: "Invalid printer report." }, { status: 400 });
+  try {
+    const hash = printerTokenHash(token);
+    const [result] = await db.execute<ResultSetHeader>(`UPDATE shop_printer_monitors SET snapshot = ?, last_seen_ms = ? WHERE token_hash = ?`,
+      [JSON.stringify(report), Date.now(), hash]);
+    if (result.affectedRows === 0) return NextResponse.json({ error: "Printer reader token was not recognized." }, { status: 401 });
+    const canceled = report.jobs.flatMap((job) => job.status === "Canceled" && job.orderCode ? [job.orderCode] : []);
+    if (canceled.length) {
+      try {
+        await db.query(`UPDATE shop_print_dispatches d
+          JOIN print_jobs j ON j.id = d.job_id
+          JOIN shop_printer_monitors m ON m.shop_id = d.shop_id
+          SET d.state = 'review', d.updated_ms = ?, d.error = 'Windows canceled this print. Check the paper output before retrying.'
+          WHERE m.token_hash = ? AND d.state = 'submitted' AND j.status = 'printing' AND j.job_code IN (?)`,
+          [Date.now(), hash, canceled]);
+      } catch (failure) {
+        if ((failure as { code?: string }).code !== "ER_NO_SUCH_TABLE") throw failure;
+      }
+    }
+    const printed = report.jobs.flatMap((job) => job.status === "Driver reports printed" && job.orderCode ? [job.orderCode] : []);
+    if (printed.length) {
+      try {
+        await db.query(`UPDATE shop_print_dispatches d
+          JOIN print_jobs j ON j.id = d.job_id JOIN shop_printer_monitors m ON m.shop_id = d.shop_id
+          SET d.driver_completed_ms = d.updated_ms
+          WHERE m.token_hash = ? AND d.state = 'submitted' AND j.status = 'printing' AND j.job_code IN (?)
+            AND (d.driver_completed_ms IS NULL OR d.driver_completed_ms <> d.updated_ms)`, [hash, printed]);
+      } catch (failure) {
+        if (!["ER_NO_SUCH_TABLE", "ER_BAD_FIELD_ERROR"].includes((failure as { code?: string }).code ?? "")) throw failure;
+      }
+    }
+    if (report.installed) {
+      try {
+        const [[monitor]] = await db.query<(RowDataPacket & { selected_printer_name: string | null })[]>(
+          "SELECT selected_printer_name FROM shop_printer_monitors WHERE token_hash = ?", [hash],
+        );
+        if (monitor?.selected_printer_name) {
+          return NextResponse.json({ printerName: monitor.selected_printer_name }, { headers: { "Cache-Control": "no-store" } });
+        }
+      } catch (failure) {
+        if ((failure as { code?: string }).code !== "ER_BAD_FIELD_ERROR") throw failure;
+      }
+    }
+    return new Response(null, { status: 204 });
+  } catch (error) {
+    console.error("Could not save printer report", error);
+    return NextResponse.json({ error: "Could not save printer report." }, { status: 503 });
+  }
+}
+
+async function parseReport(request: Request) {
+  const reader = request.body?.getReader();
+  if (!reader) return null;
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxReportBytes) {
+        await reader.cancel().catch(() => undefined);
+        return "too large";
+      }
+      chunks.push(value);
+    }
+    return readPrinterReport(JSON.parse(Buffer.concat(chunks, bytes).toString("utf8")));
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+}

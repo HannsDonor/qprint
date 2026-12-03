@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2";
 import { db } from "@/lib/db";
+import { retainDocumentsForPrinting } from "@/lib/document-cleanup";
+import { paymongoMerchant } from "@/lib/paymongo";
+import { checkOrderBeforePayment } from "@/lib/print-preflight";
+import { blocksManualPayment, readPaymongoAttempt } from "@/lib/paymongo-orders";
 import { getOwnerSession } from "@/lib/session";
 
 export async function POST(request: Request) {
@@ -31,7 +35,12 @@ export async function POST(request: Request) {
       WHERE j.id = ? AND s.owner_id = ? LIMIT 1 FOR UPDATE`, [jobId, session.userId]);
     const job = jobs[0];
     if (!job) throw new Error("That order does not belong to your shop.");
-    if (job.expires_at && new Date(job.expires_at).getTime() < Date.now()) throw new Error("This print order has expired.");
+    if (job.expires_at && new Date(job.expires_at).getTime() <= Date.now()) throw new Error("This print order has expired.");
+    if (job.status !== "awaiting_payment") throw new Error("This print order is no longer awaiting payment.");
+    if (blocksManualPayment(await readPaymongoAttempt(connection, job.id))) {
+      throw new Error("This order has a QR Ph payment open. Check it in the counter scanner.");
+    }
+    if (method === "gcash" && paymongoMerchant(job.shop_id)) throw new Error("This shop uses QR Ph. Open the order in the counter scanner.");
 
     const [payments] = await connection.query<(RowDataPacket & {
       id: number; amount: string; payment_status: "pending" | "paid" | "failed" | "refunded";
@@ -41,13 +50,15 @@ export async function POST(request: Request) {
     if (payment.payment_status !== "pending") throw new Error("This payment has already been processed.");
     if (status === "paid" && Number(payment.amount) !== Number(job.total_price)) throw new Error("The payment amount does not match the order total.");
 
-    const now = new Date();
     if (status === "failed") {
       await connection.execute(`UPDATE payments SET payment_status = 'failed' WHERE id = ? AND payment_status = 'pending'`, [payment.id]);
       await connection.execute(`UPDATE print_jobs SET status = 'failed' WHERE id = ? AND status = 'awaiting_payment'`, [job.id]);
       await connection.execute(`INSERT INTO job_status_history (job_id, previous_status, new_status, changed_by, remarks)
         VALUES (?, ?, 'failed', ?, 'Payment was marked failed by the shop owner.')`, [job.id, job.status, session.userId]);
     } else {
+      await checkOrderBeforePayment(connection, job.id, job.shop_id);
+      const now = await retainDocumentsForPrinting(connection, job.id);
+      if (job.expires_at && job.expires_at <= now) throw new Error("This print order has expired.");
       await connection.execute(`UPDATE payments SET payment_status = 'paid', payment_method = ?, paid_at = ?, confirmed_by = ?
         WHERE id = ? AND payment_status = 'pending'`, [method, now, session.userId, payment.id]);
       await connection.execute(`UPDATE print_jobs SET status = 'queued', paid_at = ?, queued_at = ?

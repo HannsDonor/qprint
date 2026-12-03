@@ -1,65 +1,281 @@
-.login-register-link { text-align: center; font-size: 13px; color: #7c887e; margin: 14px 0 0; }
-.login-register-link a,
-.register-topbar > div a { color: #4b8056; font-weight: 650; }
-.login-register-link a:hover,
-.register-topbar > div a:hover { text-decoration: underline; }
-
-.register-page { min-height: 100vh; background: #f4f6f1; color: #203128; padding: 0 24px; display: flex; flex-direction: column; }
-.register-topbar { height: 72px; width: min(1160px, 100%); margin: 0 auto; display: flex; align-items: center; justify-content: space-between; }
-.register-topbar > div { font-size: 13px; color: #7d887f; }
-.register-topbar > div a { margin-left: 4px; }
-.register-shell { width: min(1050px, 100%); margin: 30px auto 44px; display: grid; grid-template-columns: .72fr 1.28fr; align-items: start; gap: 45px; }
-.register-intro { position: sticky; top: 40px; padding: 26px 0; }
-.register-intro h1 { font-size: 45px; letter-spacing: -2.5px; line-height: 1.05; font-weight: 560; margin: 18px 0 13px; }
-.register-intro h1 em { font-style: normal; color: #588864; }
-.register-intro > p { max-width: 320px; font-size: 14.4px; line-height: 1.7; color: #7e8980; }
-.register-steps { display: flex; align-items: center; gap: 8px; margin-top: 36px; }
-.register-steps > div { display: flex; flex-direction: column; gap: 6px; white-space: nowrap; }
-.register-steps > div span { font-size: 11.5px; font-weight: 750; letter-spacing: .5px; color: #68906c; }
-.register-steps > div strong { font-size: 12.5px; color: #66746a; font-weight: 600; }
-.register-steps > i { height: 1px; width: 24px; background: #dce4d9; margin-top: -15px; }
-.register-card { background: #fffefa; border: 1px solid #e5eae2; border-radius: 7px; padding: 25px 27px 20px; box-shadow: 0 14px 40px rgba(48, 72, 48, .04); }
-.register-card-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 19px; }
-.register-card-heading h2 { font-size: 21px; letter-spacing: -.5px; color: #2d3e33; margin: 7px 0 4px; }
-.register-card-heading p { font-size: 12.5px; color: #8b958c; margin: 0; }
-.register-section-label { font-size: 11px; letter-spacing: 1px; font-weight: 750; color: #638267; padding-bottom: 8px; border-bottom: 1px solid #edf0e9; margin-bottom: 12px; }
-.shop-details-label { margin-top: 20px; }
-.register-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; }
-.register-field { min-width: 0; display: flex; flex-direction: column; gap: 7px; }
-.register-field label { font-size: 11.5px; letter-spacing: .6px; font-weight: 700; color: #6f7c71; }
-.register-field input,
-.register-field textarea { width: 100%; border: 1px solid #e1e7df; border-radius: 4px; background: #fff; padding: 0 12px; color: #34463a; font: inherit; font-size: 14.4px; outline: none; }
-.register-field input { height: 40px; }
-.register-field textarea { resize: vertical; min-height: 80px; padding: 10px 12px; }
-.register-field input:focus,
-.register-field textarea:focus { border-color: #83a987; box-shadow: 0 0 0 3px rgba(103, 153, 109, .1); }
-.register-field input::placeholder,
-.register-field textarea::placeholder { color: #a3aba3; }
-.register-field > small { font-size: 11.5px; line-height: 1.5; color: #929b92; }
-.full-width { grid-column: 1 / -1; }
-.register-privacy { display: flex; align-items: flex-start; gap: 8px; margin-top: 17px; padding: 10px 11px; background: #f3f6ef; border-radius: 4px; }
-.register-privacy > span { height: 16px; width: 16px; border: 1px solid #cddcc8; border-radius: 50%; display: grid; place-items: center; flex: none; color: #67896a; font-size: 12px; }
-.register-privacy p { font-size: 12px; line-height: 1.6; color: #78857a; margin: 0; }
-.register-submit { width: 100%; margin-top: 13px; }
-.register-terms { text-align: center; font-size: 11.5px; line-height: 1.5; color: #a0a8a0; margin: 11px 0 0; }
-.register-page > .login-footer { margin-top: auto; text-align: center; }
-.register-page .login-error { margin-top: 12px; }
-
-@media(max-width:760px) {
-  .register-shell { grid-template-columns: 1fr; gap: 10px; margin-top: 12px; }
-  .register-intro { position: static; padding: 15px 0; }
-  .register-intro h1 { font-size: 34px; margin: 10px 0 8px; }
-  .register-intro > p { max-width: 480px; margin: 0; }
-  .register-steps { display: none; }
-  .register-card { padding: 20px 18px; }
-  .register-topbar { height: 63px; }
+.login-page,
+.register-page {
+  min-height: 100vh;
+  padding: 0 24px 44px;
+  background: var(--qp-surface);
+  color: var(--ink);
 }
 
-@media(max-width:460px) {
-  .register-page { padding-inline: 14px; }
-  .register-topbar > div { font-size: 12px; }
-  .register-grid { grid-template-columns: 1fr; gap: 12px; }
-  .full-width { grid-column: auto; }
-  .register-intro h1 br { display: none; }
-  .register-card-heading h2 { font-size: 19px; }
+.login-page {
+  display: flex;
+  flex-direction: column;
+}
+
+.login-topbar,
+.register-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: min(1120px, 100%);
+  min-height: 72px;
+  margin-inline: auto;
+  gap: 14px;
+}
+
+.login-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 9px 13px;
+  border: 1px solid var(--qp-control-border);
+  border-radius: 7px;
+  background: var(--paper);
+  color: var(--green-dark);
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.login-back:hover {
+  background: var(--mint);
+  color: var(--green-dark);
+}
+
+.login-card,
+.register-card {
+  border: 1px solid var(--line);
+  border-radius: var(--qp-radius);
+  background: var(--paper);
+  padding: clamp(20px, 4vw, 38px);
+  animation: qp-enter var(--qp-enter) var(--qp-ease) backwards;
+}
+
+.login-card {
+  width: min(460px, 100%);
+  margin: clamp(30px, 8vh, 92px) auto 0;
+  box-shadow: none;
+}
+
+.login-card h1,
+.register-intro h1 {
+  margin: 0 0 9px;
+  font-size: clamp(33px, 4vw, 42px);
+  font-weight: 670;
+  line-height: 1.12;
+  letter-spacing: -.035em;
+}
+
+.register-intro h1 em {
+  color: var(--green);
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.login-intro,
+.register-intro > p {
+  margin: 0 0 24px;
+  color: var(--qp-muted);
+  font-size: 17px;
+  line-height: 1.55;
+}
+
+.login-form {
+  display: flex;
+  flex-direction: column;
+}
+.login-form > label,
+.register-field label {
+  margin: 0;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: 0;
+  line-height: 1.35;
+}
+
+.login-form > label {
+  margin: 0 0 7px;
+}
+
+.login-form > label:not(:first-child) {
+  margin-top: 17px;
+}
+
+.login-form input,
+.register-field input,
+.register-field textarea {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1px solid var(--qp-control-border);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  transition: border-color var(--qp-fast), background-color var(--qp-fast);
+}
+
+.register-field textarea {
+  display: block;
+  min-height: 82px;
+  resize: vertical;
+}
+
+.login-form input::placeholder,
+.register-field input::placeholder {
+  color: var(--qp-muted);
+}
+
+.login-form input:focus-visible,
+.register-field input:focus-visible,
+.register-field textarea:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.login-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  margin-top: 20px;
+  padding: 10px 15px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--green);
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.login-submit:hover:not(:disabled) {
+  background: var(--green-dark);
+}
+
+.login-submit:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+.login-register-link {
+  margin-top: 23px;
+  padding-top: 17px;
+  border-top: 1px solid var(--line);
+  color: var(--qp-muted);
+  text-align: center;
+  font-size: 15px;
+}
+
+.login-register-link p {
+  margin: 0 0 8px;
+}
+
+.login-error {
+  margin-top: 13px;
+  padding: 9px 12px;
+  border: 1px solid #eed4cd;
+  border-radius: 6px;
+  background: #fcf1ee;
+  color: #922f24;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.register-shell {
+  display: grid;
+  grid-template-columns: minmax(0, .7fr) minmax(0, 1.3fr);
+  align-items: start;
+  gap: clamp(22px, 4vw, 60px);
+  width: min(1120px, 100%);
+  margin: clamp(22px, 5vw, 62px) auto 0;
+}
+
+.register-intro {
+  padding-top: 14px;
+}
+
+.register-intro > p {
+  margin-bottom: 0;
+}
+
+.register-required-note,
+.register-terms,
+.register-field > small {
+  margin: 0;
+  color: var(--qp-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.register-section {
+  min-width: 0;
+  padding: 0;
+  margin: 17px 0 0;
+  border: 0;
+}
+
+.register-section + .register-section {
+  margin-top: 25px;
+}
+
+.register-section legend {
+  width: 100%;
+  margin-bottom: 15px;
+  padding: 0 0 9px;
+  border-bottom: 1px solid var(--line);
+  font-size: 21px;
+  font-weight: 650;
+}
+
+.register-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.register-field {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 7px;
+}
+
+.register-field.full-width {
+  grid-column: 1 / -1;
+}
+
+.register-submit {
+  width: 100%;
+  margin-top: 20px;
+}
+
+.register-terms {
+  margin-top: 9px;
+  text-align: center;
+}
+
+@media (max-width: 760px) {
+  .register-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .register-intro {
+    padding-top: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .login-page,
+  .register-page {
+    padding-inline: 16px;
+  }
+
+  .register-grid {
+    grid-template-columns: 1fr;
+  }
 }

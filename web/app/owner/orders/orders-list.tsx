@@ -1,11 +1,14 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
+import { formatExpiryCountdown } from "@/lib/expiry-countdown";
 
 type Order = {
-  id: number; job_code: string; print_type: "priority" | "standard"; status: string;
+  id: number; job_code: string; status: string;
   document_name: string | null; payment_status: string | null; created_at: string;
-  priorityFee: number; totalPrice: number; expires_at: string | null;
+  totalPrice: number; expires_at: string | null;
+  retainedFiles: { id: number; name: string }[];
 };
 
 function money(amount: number) {
@@ -13,13 +16,15 @@ function money(amount: number) {
 }
 
 function titleStatus(status: string) {
+  if (status === "completed") return "Collected";
   return status.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-export default function OrdersList({ initialOrders }: { initialOrders: Order[] }) {
+export default function OrdersList({ initialOrders, manualGcash }: { initialOrders: Order[]; manualGcash: boolean }) {
   const [orders, setOrders] = useState(initialOrders);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [now, setNow] = useState(0);
 
   useEffect(() => {
@@ -29,13 +34,19 @@ export default function OrdersList({ initialOrders }: { initialOrders: Order[] }
 
   function countdown(expiresAt: string | null) {
     if (!expiresAt) return "No expiry";
+    if (!now) return "…";
     const seconds = Math.max(0, Math.ceil((new Date(expiresAt).getTime() - now) / 1000));
-    return `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`;
+    return formatExpiryCountdown(seconds);
   }
 
-  async function updatePayment(jobId: number, status: "paid" | "failed", paymentMethod?: "cash" | "gcash") {
+  async function updatePayment(order: Order, status: "paid" | "failed", paymentMethod?: "cash" | "gcash") {
+    if (busyId !== null) return;
+    const method = paymentMethod === "gcash" ? "GCash" : "cash";
+    if (status === "paid" && !window.confirm(`Confirm ${money(order.totalPrice)} received in ${method} for ${order.job_code}? This adds the order to the printing queue.`)) return;
+    const jobId = order.id;
     setBusyId(jobId);
     setError("");
+    setNotice("");
     try {
       const response = await fetch("/api/owner/orders/payment", {
         method: "POST",
@@ -47,6 +58,7 @@ export default function OrdersList({ initialOrders }: { initialOrders: Order[] }
       setOrders((current) => current.map((order) => order.id === jobId
         ? { ...order, payment_status: status, status: status === "paid" ? "queued" : "failed" }
         : order));
+      if (status === "paid") setNotice(`${order.job_code} is paid and in the printing queue.`);
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : "Could not update payment status.");
     } finally {
@@ -54,5 +66,74 @@ export default function OrdersList({ initialOrders }: { initialOrders: Order[] }
     }
   }
 
-  return <div>{error && <p className="inline-error" role="alert">{error}</p>}<div className="owner-table-wrap"><table className="owner-table orders-table"><thead><tr><th>JOB</th><th>DOCUMENT</th><th>TYPE</th><th>STATUS</th><th>PAYMENT</th><th>AMOUNT</th><th>EXPIRES IN</th><th>ACTION</th></tr></thead><tbody>{orders.map((order) => { const expired = order.expires_at !== null && new Date(order.expires_at).getTime() <= now; return <tr key={order.id}><td><strong className="job-code">{order.job_code}</strong></td><td><span className="document-cell"><span>PDF</span>{order.document_name ?? "Document"}</span></td><td><span className={`job-type ${order.print_type}`}>{order.print_type === "priority" ? "Priority" : "Standard"}</span></td><td><span className={`job-status ${order.status.replaceAll("_", "-")}`}>{titleStatus(order.status)}</span></td><td>{order.payment_status ? titleStatus(order.payment_status) : "Pending"}</td><td><strong>{money(order.totalPrice)}</strong>{order.priorityFee > 0 && <small className="order-fee-note">incl. {money(order.priorityFee)} priority</small>}</td><td><span className={`order-countdown ${expired ? "expired" : ""}`}>{expired ? "Expired" : countdown(order.expires_at)}</span></td><td>{order.payment_status === "pending" && !expired && <div className="payment-actions"><button type="button" disabled={busyId === order.id} onClick={() => void updatePayment(order.id, "paid", "cash")}>Cash paid</button><button type="button" disabled={busyId === order.id} onClick={() => void updatePayment(order.id, "paid", "gcash")}>GCash paid</button><button type="button" className="payment-fail-button" disabled={busyId === order.id} onClick={() => void updatePayment(order.id, "failed")}>Mark failed</button></div>}</td></tr>;})}</tbody></table></div></div>;
+  async function markCollected(order: Order) {
+    if (busyId !== null || !window.confirm(`Confirm that the customer has collected ${order.job_code}?`)) return;
+    setBusyId(order.id);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/owner/queue/action", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jobId: order.id, action: "collect" }),
+      });
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? "Could not confirm pickup.");
+      setOrders((current) => current.map((item) => item.id === order.id
+        ? { ...item, status: "completed", document_name: null, retainedFiles: [] } : item));
+      setNotice(`${order.job_code} marked collected.`);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not confirm pickup.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <div>
+      {error && <p className="inline-error" role="alert">{error}</p>}
+      {notice && <p className="scanner-success" role="status">{notice}</p>}
+      <div className="owner-table-wrap">
+        <table className="owner-table orders-table">
+          <thead>
+            <tr><th>Order</th><th>Document</th><th>Status</th><th>Payment</th><th>Amount</th><th>Payment deadline</th><th>Action</th></tr>
+          </thead>
+          <tbody>
+            {orders.map((order) => {
+              const awaitingPayment = order.status === "awaiting_payment";
+              const expired = awaitingPayment && order.expires_at !== null && new Date(order.expires_at).getTime() <= now;
+              const inQueue = order.status === "queued" || order.status === "printing";
+              return (
+                <tr key={order.id}>
+                  <td><strong className="job-code">{order.job_code}</strong></td>
+                  <td>
+                    <span className="document-cell"><span>PDF</span>{order.document_name ?? "Document"}</span>
+                    {order.retainedFiles.length > 0 && <details>
+                      <summary>Download PDFs</summary>
+                      <ul className="print-lane-files">{order.retainedFiles.map((file) => <li key={file.id}>
+                        <a className="print-lane-download" href={`/api/owner/queue/file?id=${file.id}`} download>{file.name}</a>
+                      </li>)}</ul>
+                    </details>}
+                  </td>
+                  <td><span className={`job-status ${order.status.replaceAll("_", "-")}`}>{titleStatus(order.status)}</span></td>
+                  <td>{order.payment_status ? titleStatus(order.payment_status) : "Pending"}</td>
+                  <td><strong>{money(order.totalPrice)}</strong></td>
+                  <td><span className={`order-countdown ${expired ? "expired" : ""}`}>{awaitingPayment ? (expired ? "Expired" : countdown(order.expires_at)) : "—"}</span></td>
+                  <td>
+                    {awaitingPayment && order.payment_status === "pending" && !expired && <div className="payment-actions">
+                      <button type="button" disabled={busyId !== null} onClick={() => void updatePayment(order, "paid", "cash")}>Cash paid</button>
+                      {manualGcash && <button type="button" disabled={busyId !== null} onClick={() => void updatePayment(order, "paid", "gcash")}>GCash paid</button>}
+                      <button type="button" className="payment-fail-button" disabled={busyId !== null} onClick={() => void updatePayment(order, "failed")}>Mark failed</button>
+                    </div>}
+                    {inQueue && <Link className="owner-secondary-link" href={`/owner/queue#print-order-${encodeURIComponent(order.job_code)}`}>View in queue</Link>}
+                    {order.status === "ready_for_pickup" && <div className="payment-actions">
+                      <button type="button" disabled={busyId !== null} onClick={() => void markCollected(order)}>Mark collected</button>
+                    </div>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 }

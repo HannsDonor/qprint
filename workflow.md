@@ -87,7 +87,6 @@ Highlight:
 - Customizable printing options.
 - Multiple printing shops.
 - Transparent shop-specific pricing.
-- Priority Printing.
 - QR-based job retrieval.
 - Automated printing.
 - Print-job tracking.
@@ -178,7 +177,6 @@ Features:
 - View operating hours.
 - View available services.
 - View printing prices.
-- View Priority Printing availability.
 - View shop details.
 
 If location services are implemented, allow customers to find nearby shops.
@@ -199,7 +197,6 @@ Display:
 - Black-and-white printing prices.
 - Colored printing prices.
 - Duplex availability.
-- Priority Printing availability and additional fee.
 
 Provide a button to start a print order at the selected shop.
 
@@ -256,28 +253,9 @@ Customers must see the current price before submitting an order.
 
 Save price snapshots in the order items so that future price changes do not modify existing orders.
 
-## 4.6 Priority Printing
+## 4.6 Queue placement
 
-Implement Priority Printing as an optional paid service.
-
-Each shop owner can:
-- Enable Priority Printing.
-- Disable Priority Printing.
-- Set their own additional priority fee.
-
-Customers can choose:
-- Standard Printing.
-- Priority Printing.
-
-Display the additional fee before order submission.
-
-Priority Printing must receive precedence over standard jobs in the shop's waiting queue.
-
-Important:
-- Priority Printing does not bypass payment confirmation.
-- Priority Printing does not bypass QR validation.
-- Priority Printing does not interrupt a document already being printed.
-- Jobs within the same priority level should follow a first-in, first-out order.
+All print orders join the same waiting queue after payment confirmation. Process the earliest paid order first and let the current job finish.
 
 ## 4.7 Order Summary and Price Calculation
 
@@ -291,7 +269,6 @@ Before submitting an order, display:
 - Number of copies.
 - Base printing cost.
 - Additional service costs.
-- Priority fee, if selected.
 - Total amount.
 
 All pricing calculations must be performed and verified on the backend.
@@ -308,7 +285,6 @@ After the customer confirms the order:
 - Save printing settings.
 - Save selected service items.
 - Save price snapshots.
-- Save the priority selection.
 - Calculate and store the total price.
 - Generate a unique QR retrieval token.
 
@@ -333,7 +309,6 @@ Display:
 - Total amount.
 - Payment instructions.
 - Printing preferences.
-- Priority status.
 - Current job status.
 
 Allow customers to:
@@ -386,8 +361,6 @@ Collect:
 
 After registration, associate the shop with the authenticated owner.
 
-Create the default Priority Printing settings for the shop.
-
 ## 5.2 Shop Profile Management
 
 Allow owners to:
@@ -435,18 +408,6 @@ Owners must be able to change their prices at any time.
 
 However, previously submitted orders must retain their original price snapshots.
 
-## 5.4 Priority Printing Management
-
-Create a dedicated settings section.
-
-Allow the owner to:
-- Enable Priority Printing.
-- Disable Priority Printing.
-- Set the additional fee.
-- Preview the customer-facing priority option.
-
-Save the settings in `shop_priority_settings`.
-
 ---
 
 # 6. SHOP OWNER DASHBOARD
@@ -463,7 +424,6 @@ Suggested navigation:
 - Shop Profile.
 - Device Management.
 - Printers.
-- Priority Printing.
 - Payments.
 - Transactions.
 - Reports.
@@ -485,7 +445,6 @@ Include:
 - Recent orders.
 - Daily sales chart.
 - Order status chart.
-- Priority versus standard order statistics.
 - Printer connection status.
 - Local Printing Service connection status.
 
@@ -574,8 +533,7 @@ Create a dedicated printing queue page.
 
 Separate jobs into:
 
-- Priority Queue.
-- Standard Queue.
+- Waiting for printing.
 - Currently Printing.
 - Ready for Pickup.
 - Failed Printing Jobs.
@@ -589,18 +547,15 @@ Display:
 - Printing settings.
 - Selected services.
 - Total amount.
-- Priority status.
 - Time received.
 - Current status.
 
 Queue behavior:
 
-1. Priority jobs are processed first.
-2. Standard jobs follow.
-3. Jobs within the same priority group follow FIFO ordering.
-4. A job already being printed must not be interrupted by a new priority job.
-5. Failed jobs can be reviewed and retried by an authorized owner.
-6. Retrying a job must create a new print attempt record.
+1. Process waiting jobs in payment order.
+2. Let the current print job finish.
+3. Allow an authorized owner to review and retry a failed job.
+4. Create a new print attempt record for each retry.
 
 Implement appropriate real-time updates or polling for the queue.
 
@@ -755,7 +710,6 @@ Display:
 - Payment method.
 - Base printing price.
 - Additional service costs.
-- Priority fee.
 - Total amount.
 - Payment date.
 
@@ -765,7 +719,6 @@ Reports should include:
 - Weekly revenue.
 - Monthly revenue.
 - Total completed orders.
-- Standard versus priority orders.
 - Most frequently selected services.
 - Payment method breakdown.
 - Printing activity.
@@ -789,15 +742,14 @@ The existing QPrint schema includes these tables:
 5. shop_service_prices
 6. shop_devices
 7. printers
-8. shop_priority_settings
-9. print_jobs
-10. documents
-11. print_settings
-12. print_job_items
-13. payments
-14. print_attempts
-15. job_status_history
-16. transactions
+8. print_jobs
+9. documents
+10. print_settings
+11. print_job_items
+12. payments
+13. print_attempts
+14. job_status_history
+15. transactions
 
 Before implementation:
 
@@ -939,16 +891,15 @@ CUSTOMER:
 4. Upload PDF documents.
 5. Configure printing preferences.
 6. Select available shop services.
-7. Choose Standard or Priority Printing.
-8. Review the order summary.
-9. Submit the print job.
-10. Receive a unique QR code.
-11. Visit the selected shop.
-12. Present the QR code.
-13. Pay the shop owner.
-14. Wait while the owner confirms payment and scans the QR.
-15. Have the document printed.
-16. Collect the completed order.
+7. Review the order summary.
+8. Submit the print job.
+9. Receive a unique QR code.
+10. Visit the selected shop.
+11. Present the QR code.
+12. Pay the shop owner.
+13. Wait while the owner confirms payment and scans the QR.
+14. Have the document printed.
+15. Collect the completed order.
 
 SHOP OWNER:
 
@@ -958,17 +909,16 @@ SHOP OWNER:
 4. Configure operating hours.
 5. Create printing services.
 6. Set service prices.
-7. Configure Priority Printing.
-8. Register the Windows computer.
-9. Install and connect the Local Printing Service.
-10. Register available printers.
-11. Monitor the device connection.
-12. Receive customer print jobs.
-13. Confirm customer payment.
-14. Activate the external QR scanner.
-15. Scan and validate the QR code.
-16. Authorize printing.
-17. Monitor the printing queue.
+7. Register the Windows computer.
+8. Install and connect the Local Printing Service.
+9. Register available printers.
+10. Monitor the device connection.
+11. Receive customer print jobs.
+12. Confirm customer payment.
+13. Activate the external QR scanner.
+14. Scan and validate the QR code.
+15. Authorize printing.
+16. Monitor the printing queue.
 18. Handle printing errors.
 19. Mark jobs ready for pickup after the appropriate completion confirmation.
 20. Manage transactions and reports.

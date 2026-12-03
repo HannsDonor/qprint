@@ -3,8 +3,13 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import type { RowDataPacket } from "mysql2";
 import { db } from "@/lib/db";
-import { getOwnerSession } from "@/lib/session";
+import { canOperateCounter, getOwnerSession } from "@/lib/session";
 import { cleanupExpiredDocuments } from "@/lib/document-cleanup";
+import { blocksAutoPrint, effectivePrintState, readPrintAutomation, type DispatchRow } from "@/lib/print-dispatch";
+import { paperChangeNeeded, planPrintBatch } from "@/lib/print-batch";
+import { getPrinterMonitor } from "@/lib/printer-monitor";
+import { printerTestStatus, readPrinterTest } from "@/lib/printer-test";
+import { isActivePrintJob, isWaitingPrintJob, type PrintQueueData, type QueueFile, type QueueJob } from "@/lib/print-queue";
 
 export type OwnerContext = {
   userId: number;
@@ -25,41 +30,83 @@ function mysqlBoolean(value: unknown) {
 export async function getOwnerContext(): Promise<OwnerContext> {
   await connection();
   const session = await getOwnerSession();
+  if (session.role === "shop_counter") redirect("/owner/scanner");
   if (!session.userId || session.role !== "shop_owner") redirect("/login");
+  const owner = await findOwnerShop(session.userId);
+  if (!owner) redirect("/login?reason=no-shop");
+  return owner;
+}
+
+export async function getCounterContext() {
+  await connection();
+  const session = await getOwnerSession();
+  if (!canOperateCounter(session)) redirect("/login");
+  const owner = await findOwnerShop(session.userId);
+  if (!owner) redirect("/login?reason=no-shop");
+  return { ...owner, counterOnly: session.role === "shop_counter" };
+}
+
+export async function findOwnerShop(ownerId: number): Promise<OwnerContext | null> {
   const [rows] = await db.query<(RowDataPacket & Omit<OwnerContext, "shopActive"> & { shopActive: unknown })[]>(`SELECT u.id AS userId, u.full_name AS fullName, u.email,
       s.id AS shopId, s.shop_name AS shopName, s.address AS shopAddress, s.description AS shopDescription, s.is_active AS shopActive
     FROM users u INNER JOIN shops s ON s.owner_id = u.id
     WHERE u.id = ? AND u.role = 'shop_owner' AND u.is_active = 1
-    ORDER BY s.id ASC LIMIT 1`, [session.userId]);
-  if (!rows[0]) redirect("/login?reason=no-shop");
-  return { ...rows[0], shopActive: mysqlBoolean(rows[0].shopActive) };
+    ORDER BY s.id ASC LIMIT 1`, [ownerId]);
+  return rows[0] ? { ...rows[0], shopActive: mysqlBoolean(rows[0].shopActive) } : null;
+}
+
+export async function getOwnerDashboardSetup(shopId: number) {
+  const [rows] = await db.query<(RowDataPacket & { hasOrders: number; hasPrices: number })[]>(`SELECT
+      EXISTS(SELECT 1 FROM print_jobs WHERE shop_id = ?) AS hasOrders,
+      EXISTS(SELECT 1 FROM shop_services ss JOIN shop_service_prices sp ON sp.service_id = ss.id
+        WHERE ss.shop_id = ? AND ss.category = 'printing' AND ss.service_name = 'Document Printing'
+          AND ss.is_archived = 0 AND ss.is_available = 1 AND sp.is_available = 1 AND sp.price > 0) AS hasPrices`, [shopId, shopId]);
+  return { hasOrders: mysqlBoolean(rows[0]?.hasOrders), hasPrices: mysqlBoolean(rows[0]?.hasPrices) };
 }
 
 export async function getOwnerDashboardData(shopId: number) {
-  const [metricsRows] = await db.query<(RowDataPacket & {
-    totalOrders: number; awaitingPayment: number; activePrinting: number; readyForPickup: number; completed: number;
-  })[]>(`SELECT COUNT(*) AS totalOrders,
-      COALESCE(SUM(status = 'awaiting_payment'), 0) AS awaitingPayment,
-      COALESCE(SUM(status IN ('paid', 'queued', 'printing')), 0) AS activePrinting,
-      COALESCE(SUM(status = 'ready_for_pickup'), 0) AS readyForPickup,
-      COALESCE(SUM(status = 'completed'), 0) AS completed
-    FROM print_jobs WHERE shop_id = ?`, [shopId]);
-  const [revenueRows] = await db.query<(RowDataPacket & { revenueToday: string | null })[]>(`SELECT COALESCE(SUM(total_amount), 0.00) AS revenueToday
-    FROM transactions WHERE shop_id = ? AND transaction_date >= CURRENT_DATE() AND transaction_date < CURRENT_DATE() + INTERVAL 1 DAY`, [shopId]);
-  const [recentJobs] = await db.query<(RowDataPacket & {
-    job_code: string; status: string; print_type: string; total_price: string; created_at: Date; document_name: string | null;
-  })[]>(`SELECT j.job_code, j.status, j.print_type, j.total_price, j.created_at,
-      (SELECT d.original_filename FROM documents d WHERE d.job_id = j.id ORDER BY d.id LIMIT 1) AS document_name
-    FROM print_jobs j WHERE j.shop_id = ? ORDER BY j.created_at DESC LIMIT 6`, [shopId]);
-  const [hourRows] = await db.query<(RowDataPacket & { hour: number; revenue: string })[]>(`SELECT HOUR(transaction_date) AS hour, SUM(total_amount) AS revenue
-    FROM transactions WHERE shop_id = ? AND transaction_date >= CURRENT_DATE() AND transaction_date < CURRENT_DATE() + INTERVAL 1 DAY
-    GROUP BY HOUR(transaction_date)`, [shopId]);
+  const hourMs = 60 * 60 * 1000;
+  const manila = new Date(Date.now() + 8 * hourMs);
+  manila.setUTCHours(0, 0, 0, 0);
+  const start = new Date(manila.getTime() - 8 * hourMs);
+  const end = new Date(start.getTime() + 24 * hourMs);
+  const [[metricsRows], [recentJobs], [payments]] = await Promise.all([
+    db.query<(RowDataPacket & {
+      totalOrders: number; awaitingPayment: number; waitingToPrint: number; readyForPickup: number;
+    })[]>(`SELECT COUNT(*) AS totalOrders,
+        COALESCE(SUM(status = 'awaiting_payment'), 0) AS awaitingPayment,
+        COALESCE(SUM(paid_at IS NOT NULL AND status IN ('paid', 'queued')), 0) AS waitingToPrint,
+        COALESCE(SUM(status = 'ready_for_pickup'), 0) AS readyForPickup
+      FROM print_jobs WHERE shop_id = ?`, [shopId]),
+    db.query<(RowDataPacket & {
+      job_code: string; status: string; total_price: string; created_at: Date; document_name: string | null;
+    })[]>(`SELECT j.job_code, j.status, j.total_price, j.created_at,
+        (SELECT d.original_filename FROM documents d WHERE d.job_id = j.id AND j.status <> 'completed' ORDER BY d.id LIMIT 1) AS document_name
+      FROM print_jobs j WHERE j.shop_id = ? ORDER BY j.created_at DESC LIMIT 6`, [shopId]),
+    db.query<(RowDataPacket & { hour: number; method: string; amount: string; paymentCount: number })[]>(
+      `SELECT HOUR(DATE_ADD(p.paid_at, INTERVAL 8 HOUR)) AS hour, p.payment_method AS method,
+        SUM(p.amount) AS amount, COUNT(*) AS paymentCount
+      FROM payments p JOIN print_jobs j ON p.job_id = j.id
+      WHERE j.shop_id = ? AND p.payment_status = 'paid' AND p.paid_at >= ? AND p.paid_at < ?
+      GROUP BY hour, method`, [shopId, start, end]),
+  ]);
+  const hourlyTotals = new Map<number, number>();
+  const cash = { amount: 0, count: 0 };
+  const qr = { amount: 0, count: 0 };
+  for (const payment of payments) {
+    const amount = Number(payment.amount);
+    hourlyTotals.set(payment.hour, (hourlyTotals.get(payment.hour) ?? 0) + amount);
+    const method = payment.method === "cash" ? cash : qr;
+    method.amount += amount;
+    method.count += Number(payment.paymentCount);
+  }
+  const hourlyRevenue = Array.from(hourlyTotals, ([hour, revenue]) => ({ hour, revenue }));
   return {
     metrics: metricsRows[0],
-    revenueToday: Number(revenueRows[0]?.revenueToday ?? 0),
+    revenueToday: cash.amount + qr.amount,
+    paymentSummary: { cash, qr },
     recentJobs,
-    hourlyRevenue: hourRows.map((row) => ({ hour: row.hour, revenue: Number(row.revenue) })),
-    services: await getOwnerServices(shopId),
+    hourlyRevenue,
   };
 }
 
@@ -96,51 +143,145 @@ export async function getOwnerServices(shopId: number) {
   return services.map((service) => ({ ...service, prices: pricesByService.get(service.id) ?? [] }));
 }
 
-export async function getOwnerPriority(shopId: number) {
-  const [rows] = await db.query<(RowDataPacket & { is_enabled: number; priority_fee: string })[]>(`SELECT is_enabled, priority_fee
-    FROM shop_priority_settings WHERE shop_id = ? LIMIT 1`, [shopId]);
-  return { enabled: mysqlBoolean(rows[0]?.is_enabled), fee: Number(rows[0]?.priority_fee ?? 0) };
-}
-
-export async function getOwnerQueue(shopId: number) {
+export async function getOwnerQueue(shopId: number, { includeFiles = true } = {}): Promise<PrintQueueData> {
   const [rows] = await db.query<(RowDataPacket & {
-    id: number; job_code: string; print_type: "priority" | "standard"; status: "printing" | "queued";
-    priority_fee: string; total_price: string; paid_at: Date; queued_at: Date | null; created_at: Date;
+    id: number; job_code: string; status: "printing" | "queued";
+    total_price: string; paper_size: string | null; color_mode: string;
+    copies: number; orientation: string;
     document_name: string | null;
-  })[]>(`SELECT j.id, j.job_code, j.print_type, j.status, j.priority_fee, j.total_price,
-      j.paid_at, j.queued_at, j.created_at,
-      (SELECT d.original_filename FROM documents d WHERE d.job_id = j.id ORDER BY d.id LIMIT 1) AS document_name
-    FROM print_jobs j
+  })[]>(`SELECT j.id, j.job_code, j.status, j.total_price,
+      ps.paper_size, ps.color_mode, ps.copies, ps.orientation,
+      ${includeFiles ? "(SELECT d.original_filename FROM documents d WHERE d.job_id = j.id ORDER BY d.id LIMIT 1)" : "NULL"} AS document_name
+    FROM print_jobs j LEFT JOIN print_settings ps ON ps.job_id = j.id
     WHERE j.shop_id = ? AND j.status IN ('printing', 'queued') AND j.paid_at IS NOT NULL
-    ORDER BY CASE WHEN j.status = 'printing' THEN 0 ELSE 1 END,
-      CASE WHEN j.print_type = 'priority' THEN 0 ELSE 1 END, j.paid_at ASC, j.id ASC`, [shopId]);
-  let position = 0;
-  return rows.map((row) => ({
-    ...row,
-    position: row.status === "printing" ? null : ++position,
-    priorityFee: Number(row.priority_fee),
-    totalPrice: Number(row.total_price),
-  }));
+    ORDER BY CASE WHEN j.status = 'printing' THEN 0 ELSE 1 END, j.paid_at ASC, j.id ASC`, [shopId]);
+
+  const files = new Map<number, QueueFile[]>();
+  if (includeFiles && rows.length > 0) {
+    const [documents] = await db.query<(RowDataPacket & { id: number; job_id: number; original_filename: string; page_ranges: QueueFile["ranges"] | string | null })[]>(`SELECT d.id, d.job_id, d.original_filename, d.page_ranges
+      FROM documents d JOIN print_jobs j ON j.id = d.job_id
+      WHERE j.shop_id = ? AND j.status IN ('queued', 'printing') AND j.paid_at IS NOT NULL
+        AND d.deleted_at IS NULL AND (d.expires_at IS NULL OR d.expires_at > ?)
+      ORDER BY d.id`, [shopId, new Date()]);
+    for (const document of documents) {
+      const ranges = typeof document.page_ranges === "string" ? JSON.parse(document.page_ranges) : document.page_ranges;
+      const group = files.get(document.job_id) ?? [];
+      group.push({ id: document.id, name: document.original_filename, ranges: Array.isArray(ranges) ? ranges : [] });
+      files.set(document.job_id, group);
+    }
+  }
+
+  let printer: PrintQueueData["printer"] = null;
+  let monitor: PrintQueueData["monitor"] = "unavailable";
+  let printerSelection = false;
+  const links = new Map<number, string>();
+  try {
+    const report = await getPrinterMonitor(shopId);
+    printer = report.printer;
+    printerSelection = report.selectable;
+    monitor = printer ? "online" : report.paired ? "offline" : "unpaired";
+    if (report.paired) {
+      const [assigned] = await db.query<(RowDataPacket & { job_id: number; spool_key: string })[]>(`SELECT l.job_id, l.spool_key
+        FROM shop_printer_job_links l JOIN print_jobs j ON j.id = l.job_id
+        WHERE l.shop_id = ? AND j.status IN ('queued', 'printing')`, [shopId]);
+      for (const link of assigned) links.set(link.job_id, link.spool_key);
+    }
+  } catch (error) {
+    if ((error as { code?: string }).code !== "ER_NO_SUCH_TABLE") throw error;
+    printer = null;
+    monitor = "unavailable";
+  }
+
+  let automation = true;
+  let dispatches: (DispatchRow & { driver_completed_ms?: number | null })[] = [];
+  try {
+    [dispatches] = await db.query<typeof dispatches>(`SELECT d.*
+      FROM shop_print_dispatches d JOIN print_jobs j ON j.id = d.job_id
+      WHERE d.shop_id = ? AND j.status IN ('queued', 'printing')`, [shopId]);
+  } catch (error) {
+    if ((error as { code?: string }).code !== "ER_NO_SUCH_TABLE") throw error;
+    automation = false;
+  }
+  const dispatchByJob = new Map(dispatches.map((row) => [row.job_id, row]));
+
+  const assignedKeys = new Set(links.values());
+  const queue: QueueJob[] = rows.map((row) => {
+    const windowsJob = printer?.jobs.find((job) => job.key === links.get(row.id))
+      ?? printer?.jobs.find((job) => job.orderCode === row.job_code && !assignedKeys.has(job.key));
+    const attempt = dispatchByJob.get(row.id);
+    const state = attempt && effectivePrintState(attempt);
+    const timeoutMessage = state === "failed" ? "The reader stopped before sending this order to Windows."
+      : "The reader stopped before confirming whether Windows received this order.";
+    const dispatch = attempt && state ? {
+      state,
+      held: attempt.held_ms === undefined ? undefined : Boolean(attempt.held_ms),
+      error: attempt.error ?? (state === attempt.state ? null : timeoutMessage),
+    } : undefined;
+    const outputCheck = dispatch?.state !== "failed" && dispatch?.state !== "review"
+      && (windowsJob?.status === "Driver reports printed"
+        || (dispatch?.state === "submitted" && attempt?.driver_completed_ms === attempt?.updated_ms));
+    return {
+      id: row.id, job_code: row.job_code, status: row.status, document_name: row.document_name,
+      totalPrice: Number(row.total_price), position: null, print: windowsJob ?? null,
+      settings: row.paper_size ? { paper: row.paper_size, color: row.color_mode, copies: row.copies, orientation: row.orientation } : null,
+      files: files.get(row.id) ?? [],
+      dispatch, manualLinked: links.has(row.id), outputCheck,
+    };
+  });
+  queue.sort((a, b) => Number(isActivePrintJob(b)) - Number(isActivePrintJob(a)));
+  const printAutomation = automation ? await readPrintAutomation(shopId) : undefined;
+  const waiting = queue.filter(isWaitingPrintJob);
+  const batch = printAutomation?.enabled && printAutomation.batchIds ? planPrintBatch(waiting.flatMap((job) =>
+    job.settings ? [{ id: job.id, ...job.settings }] : [],
+  ), printAutomation.batchIds) : [];
+  const plannedIds = batch.map((job) => job.id);
+  const orderIds = [...plannedIds, ...waiting.filter((job) => !plannedIds.includes(job.id)).map((job) => job.id)];
+  const positions = new Map(orderIds.map((id, index) => [id, index + 1]));
+  for (const job of waiting) job.position = positions.get(job.id) ?? null;
+  const activeBatch = batch.length ? {
+    paper: batch[0].paper,
+    jobIds: plannedIds,
+    changePaper: paperChangeNeeded(printAutomation?.loadedPaper, batch[0].paper),
+  } : undefined;
+  const test = includeFiles && monitor !== "unavailable" ? await readPrinterTest(shopId) : undefined;
+  const printerTest = test ? { state: printerTestStatus(test), error: test.error } : test;
+  const blocked = queue.find((job) => {
+    const attempt = dispatchByJob.get(job.id);
+    return attempt && blocksAutoPrint(attempt);
+  });
+  return { queue, printer, monitor, automation, autoPrint: printAutomation?.enabled, autoBlocker: blocked?.job_code ?? null,
+    printerTest, activeBatch, printerSelection };
 }
 
 export async function getOwnerOrders(shopId: number) {
   await cleanupExpiredDocuments();
   const [rows] = await db.query<(RowDataPacket & {
-    id: number; job_code: string; print_type: "priority" | "standard"; status: string;
-    base_price: string; priority_fee: string; total_price: string; created_at: Date; paid_at: Date | null; expires_at: Date | null;
+    id: number; job_code: string; status: string;
+    total_price: string; created_at: Date; paid_at: Date | null; expires_at: Date | null;
     document_name: string | null; payment_status: string | null;
-  })[]>(`SELECT j.id, j.job_code, j.print_type, j.status, j.base_price, j.priority_fee, j.total_price,
+  })[]>(`SELECT j.id, j.job_code, j.status, j.total_price,
     j.created_at, j.paid_at, j.expires_at,
-      (SELECT d.original_filename FROM documents d WHERE d.job_id = j.id ORDER BY d.id LIMIT 1) AS document_name,
+      (SELECT d.original_filename FROM documents d WHERE d.job_id = j.id AND j.status <> 'completed' ORDER BY d.id LIMIT 1) AS document_name,
       (SELECT p.payment_status FROM payments p WHERE p.job_id = j.id ORDER BY p.id LIMIT 1) AS payment_status
     FROM print_jobs j
     WHERE j.shop_id = ?
     ORDER BY j.created_at DESC, j.id DESC
     LIMIT 100`, [shopId]);
+  const retainedOrderIds = rows.filter((row) => row.paid_at && row.status === "ready_for_pickup").map((row) => row.id);
+  const retainedFiles = new Map<number, { id: number; name: string }[]>();
+  if (retainedOrderIds.length) {
+    const [files] = await db.query<(RowDataPacket & { id: number; job_id: number; original_filename: string })[]>(`SELECT id, job_id, original_filename
+      FROM documents WHERE job_id IN (?) AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
+      ORDER BY id`, [retainedOrderIds, new Date()]);
+    for (const file of files) {
+      const group = retainedFiles.get(file.job_id) ?? [];
+      group.push({ id: file.id, name: file.original_filename });
+      retainedFiles.set(file.job_id, group);
+    }
+  }
   return rows.map((row) => ({
     ...row,
-    basePrice: Number(row.base_price),
-    priorityFee: Number(row.priority_fee),
     totalPrice: Number(row.total_price),
+    retainedFiles: retainedFiles.get(row.id) ?? [],
   }));
 }

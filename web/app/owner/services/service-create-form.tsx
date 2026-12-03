@@ -1,21 +1,35 @@
 "use client";
 
+import { CircleCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
 type InitialPrices = { black_white: string; colored: string };
 
+const printModes = [
+  { key: "black_white", label: "Black & white" },
+  { key: "colored", label: "Color" },
+] as const;
+
 export default function ServiceCreateForm({ initialPrices }: { initialPrices: InitialPrices }) {
   const router = useRouter();
   const [prices, setPrices] = useState(initialPrices);
+  const [savedPrices, setSavedPrices] = useState(initialPrices);
   const [error, setError] = useState("");
-  const [savedMessage, setSavedMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [savedThisVisit, setSavedThisVisit] = useState(false);
+  const hasChanges = prices.black_white !== savedPrices.black_white || prices.colored !== savedPrices.colored;
+  const hasSavedPrice = Number(savedPrices.black_white) > 0 || Number(savedPrices.colored) > 0;
+
+  function updatePrice(mode: keyof InitialPrices, value: string) {
+    setError("");
+    setPrices((current) => ({ ...current, [mode]: value }));
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || !hasChanges) return;
     setError("");
-    setSavedMessage("");
     setBusy(true);
     try {
       const response = await fetch("/api/owner/services", {
@@ -25,7 +39,8 @@ export default function ServiceCreateForm({ initialPrices }: { initialPrices: In
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "Could not save printing prices.");
-      setSavedMessage("Black & white and colored prices saved.");
+      setSavedPrices(prices);
+      setSavedThisVisit(true);
       router.refresh();
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Could not save printing prices.");
@@ -34,22 +49,30 @@ export default function ServiceCreateForm({ initialPrices }: { initialPrices: In
     }
   }
 
-  return <form className="service-create-form" onSubmit={submit}>
-    <p className="standard-print-note">Set the price per page for each printing mode. A price of ₱0.00 is treated as unavailable for checkout.</p>
-    <div className="service-option-list">
-      <label className="service-option-editor standard-print-rate-editor">
-        <span className="service-option-index">01</span>
-        <span className="standard-print-option"><strong>Black &amp; white</strong><small>Shop-specific price per page</small></span>
-        <span className="service-create-field option-price-field"><span>PRICE / PAGE (PHP)</span><input type="number" min="0" max="99999999.99" step="0.01" required value={prices.black_white} onChange={(event) => setPrices((current) => ({ ...current, black_white: event.target.value }))} placeholder="0.00" /></span>
-      </label>
-      <label className="service-option-editor standard-print-rate-editor">
-        <span className="service-option-index">02</span>
-        <span className="standard-print-option"><strong>Colored</strong><small>Shop-specific price per page</small></span>
-        <span className="service-create-field option-price-field"><span>PRICE / PAGE (PHP)</span><input type="number" min="0" max="99999999.99" step="0.01" required value={prices.colored} onChange={(event) => setPrices((current) => ({ ...current, colored: event.target.value }))} placeholder="0.00" /></span>
-      </label>
+  return <form className="print-rates-form" onSubmit={submit} aria-busy={busy}>
+    <p id="print-rate-help" className="print-rate-help">Enter ₱0.00 to turn off a printing option.</p>
+    <div className="print-rates-fields">
+      {printModes.map(({ key, label }) => <div className="print-rate-field" key={key}>
+        <label htmlFor={`rate-${key}`}>{label}</label>
+        <div className="print-rate-input">
+          <span aria-hidden="true">₱</span>
+          <input id={`rate-${key}`} type="number" min="0" max="99999999.99" step="0.01" inputMode="decimal" required disabled={busy}
+            value={prices[key]} onChange={(event) => updatePrice(key, event.target.value)}
+            aria-describedby="print-rate-help" placeholder="0.00" />
+        </div>
+      </div>)}
     </div>
     {error && <p className="service-form-error" role="alert">{error}</p>}
-    {savedMessage && <p className="service-form-success" role="status">{savedMessage}</p>}
-    <div className="service-form-footer"><span>Existing orders keep their historical prices.</span><button type="submit" disabled={busy}>{busy ? "Saving…" : "Save prices"}<span>→</span></button></div>
+    <div className="service-form-footer">
+      <div className="service-price-status" role="status" aria-atomic="true">
+        {!busy && hasChanges && <span>Unsaved changes</span>}
+        {!busy && !hasChanges && (savedThisVisit || hasSavedPrice) && (
+          <span className="service-price-saved"><CircleCheck size={21} aria-hidden="true" /> Prices saved</span>
+        )}
+      </div>
+      <button className="service-submit" type="submit" disabled={busy || !hasChanges}>
+        {busy ? "Saving…" : "Save prices"}
+      </button>
+    </div>
   </form>;
 }

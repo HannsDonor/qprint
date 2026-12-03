@@ -2,6 +2,7 @@ import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getOwnerSession } from "@/lib/session";
+import { formatShopContact, isRegistrationEmail, shopRegistrationErrors } from "@/lib/shop-registration";
 
 function hashPassword(password: string, salt: string) {
   return new Promise<string>((resolve, reject) => {
@@ -39,20 +40,27 @@ export async function POST(request: Request) {
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const password = typeof body.password === "string" ? body.password : "";
   const ownerContact = typeof body.ownerContact === "string" ? body.ownerContact.trim() : "";
+  const ownerContactDigits = ownerContact.replace(/[\s-]/g, "");
   const shopName = typeof body.shopName === "string" ? body.shopName.trim() : "";
   const shopAddress = typeof body.shopAddress === "string" ? body.shopAddress.trim() : "";
   const description = typeof body.description === "string" ? body.description.trim() : "";
   const shopContact = typeof body.shopContact === "string" ? body.shopContact.trim() : "";
+  const formattedShopContact = formatShopContact(shopContact);
   const shopEmail = typeof body.shopEmail === "string" ? body.shopEmail.trim().toLowerCase() : "";
 
   if (ownerName.length < 2 || ownerName.length > 150) return NextResponse.json({ error: "Enter the owner’s name (2–150 characters)." }, { status: 400 });
-  if (email.length > 190 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return NextResponse.json({ error: "Enter a valid email address." }, { status: 400 });
+  if (!isRegistrationEmail(email)) return NextResponse.json({ error: shopRegistrationErrors.email }, { status: 400 });
   if (password.length < 8 || password.length > 1024) return NextResponse.json({ error: "Password must be at least 8 characters." }, { status: 400 });
-  if (ownerContact.length > 30 || shopContact.length > 30) return NextResponse.json({ error: "Phone numbers must be 30 characters or fewer." }, { status: 400 });
+  if (ownerContact && !/^0[89]\d{9}$/.test(ownerContactDigits)) return NextResponse.json({ error: "Enter an 11-digit Philippine mobile number for the owner, such as 0917 123 4567." }, { status: 400 });
+  if ((body.shopContact != null && typeof body.shopContact !== "string") || (shopContact && (shopContact.length > 30 || !formattedShopContact))) {
+    return NextResponse.json({ error: shopRegistrationErrors.shopContact }, { status: 400 });
+  }
   if (shopName.length < 2 || shopName.length > 150) return NextResponse.json({ error: "Enter a shop name (2–150 characters)." }, { status: 400 });
   if (shopAddress.length < 5 || shopAddress.length > 10_000) return NextResponse.json({ error: "Enter the shop’s full address." }, { status: 400 });
   if (description.length > 20_000) return NextResponse.json({ error: "The shop description is too long." }, { status: 400 });
-  if (shopEmail && (shopEmail.length > 190 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(shopEmail))) return NextResponse.json({ error: "Enter a valid shop email address." }, { status: 400 });
+  if ((body.shopEmail != null && typeof body.shopEmail !== "string") || (shopEmail && !isRegistrationEmail(shopEmail))) {
+    return NextResponse.json({ error: shopRegistrationErrors.shopEmail }, { status: 400 });
+  }
 
   let connection: Awaited<ReturnType<typeof db.getConnection>>;
   try { connection = await db.getConnection(); } catch (error) {
@@ -85,15 +93,14 @@ export async function POST(request: Request) {
       const passwordHash = await hashPassword(password, salt);
       const [userResult] = await connection.execute<import("mysql2").ResultSetHeader>(`INSERT INTO users
         (full_name, email, password, role, contact_number, is_active)
-        VALUES (?, ?, ?, 'shop_owner', ?, 1)`, [ownerName, email, passwordHash, ownerContact || null]);
+        VALUES (?, ?, ?, 'shop_owner', ?, 1)`, [ownerName, email, passwordHash, ownerContactDigits || null]);
       userId = userResult.insertId;
     }
 
     const [shopResult] = await connection.execute<import("mysql2").ResultSetHeader>(`INSERT INTO shops
       (owner_id, shop_name, description, address, contact_number, email, is_active)
-      VALUES (?, ?, ?, ?, ?, ?, 1)`, [userId, shopName, description || null, shopAddress, shopContact || null, shopEmail || null]);
+      VALUES (?, ?, ?, ?, ?, ?, 1)`, [userId, shopName, description || null, shopAddress, formattedShopContact || null, shopEmail || null]);
 
-    await connection.execute(`INSERT INTO shop_priority_settings (shop_id, is_enabled, priority_fee) VALUES (?, 0, 0.00)`, [shopResult.insertId]);
     await connection.execute(`INSERT INTO shop_services
       (shop_id, service_name, category, description, pricing_type, is_available, is_archived)
       VALUES (?, 'Document Printing', 'printing', 'Basic document printing.', 'per_page', 1, 0)`, [shopResult.insertId]);

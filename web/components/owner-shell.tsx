@@ -1,25 +1,47 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { ArrowUpRight, ClipboardList, LayoutDashboard, ListOrdered, ScanLine, Settings2 } from "lucide-react";
 import OwnerLogout from "@/components/owner-logout";
 import ShopStatusToggle from "@/components/shop-status-toggle";
+
+const ownerNav = [
+  { key: "dashboard", href: "/owner", label: "Dashboard", icon: LayoutDashboard },
+  { key: "services", href: "/owner/services", label: "Services & pricing", icon: Settings2 },
+  { key: "orders", href: "/owner/orders", label: "Print orders", icon: ClipboardList },
+  { key: "scanner", href: "/owner/scanner", label: "QR scanner", icon: ScanLine },
+  { key: "queue", href: "/owner/queue", label: "Printing queue", icon: ListOrdered },
+] as const;
 
 export default function OwnerShell({ children, ownerName, shopName, shopActive, active }: { children: ReactNode; ownerName: string; shopName: string; shopActive: boolean; active: "dashboard" | "services" | "orders" | "scanner" | "queue" }) {
   return (
     <main className="owner-app">
       <aside className="owner-sidebar">
-        <Link href="/" className="owner-logo"><span className="order-brand-mark"><i /><i /><i /><i /></span><span>qprint<span>.</span></span></Link>
-        <div className="owner-shop-switch"><span className="owner-shop-avatar">{shopName.slice(0, 1).toUpperCase()}</span><span><small>YOUR SHOP</small><strong>{shopName}</strong></span></div>
-        <div className="owner-nav-label">WORKSPACE</div>
+        <Link href="/" className="owner-logo" aria-label="QPrint home"><span className="order-brand-mark" aria-hidden="true"><i /><i /><i /><i /></span><span>qprint<span>.</span></span></Link>
         <nav className="owner-nav" aria-label="Shop owner navigation">
-          <Link className={active === "dashboard" ? "active" : ""} href="/owner"><span className="owner-nav-icon">▦</span>Dashboard</Link>
-          <Link className={active === "services" ? "active" : ""} href="/owner/services"><span className="owner-nav-icon">☷</span>Services &amp; pricing</Link>
-          <Link className={active === "orders" ? "active" : ""} href="/owner/orders"><span className="owner-nav-icon">▤</span>Print orders</Link>
-          <Link className={active === "scanner" ? "active" : ""} href="/owner/scanner"><span className="owner-nav-icon">⌕</span>QR scanner</Link>
-          <Link className={active === "queue" ? "active" : ""} href="/owner/queue"><span className="owner-nav-icon">≋</span>Printing queue</Link>
+          {ownerNav.map(({ key, href, label, icon: Icon }) => (
+            <Link key={key} href={href} className={active === key ? "active" : undefined} aria-current={active === key ? "page" : undefined}>
+              <Icon className="owner-nav-icon" size={17} aria-hidden="true" />
+              {label}
+            </Link>
+          ))}
         </nav>
-        <div className="owner-sidebar-bottom"><div className="owner-support-card"><span>?</span><strong>Need help?</strong><small>We’re here to help you get set up.</small></div><div className="owner-profile"><span className="owner-profile-avatar">{ownerName.split(/\s+/).map((part) => part[0]).slice(0, 2).join("").toUpperCase()}</span><span><strong>{ownerName}</strong><small>Shop owner</small></span><OwnerLogout /></div></div>
+        <div className="owner-sidebar-bottom">
+          <div className="owner-profile">
+            <span className="owner-profile-avatar" aria-hidden="true">{ownerName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span>
+            <span><strong>{ownerName}</strong><small>Shop owner</small></span>
+          </div>
+        </div>
       </aside>
-      <section className="owner-workspace"><header className="owner-topbar"><div><span className="owner-topbar-shop">{shopName}</span><ShopStatusToggle initialActive={shopActive} /></div><Link href="/" className="owner-view-site">View public site <span>↗</span></Link></header>{children}</section>
+      <section className="owner-workspace">
+        <header className="owner-topbar">
+          <div><span className="owner-topbar-shop">{shopName}</span><ShopStatusToggle initialActive={shopActive} /></div>
+          <div className="owner-topbar-actions">
+            <Link href="/" className="owner-view-site">Public site <ArrowUpRight size={15} aria-hidden="true" /></Link>
+            <OwnerLogout />
+          </div>
+        </header>
+        {children}
+      </section>
     </main>
   );
 }

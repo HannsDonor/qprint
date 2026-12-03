@@ -1,25 +1,84 @@
 import Link from "next/link";
+import { ArrowRight, ClipboardList, Clock3, PackageCheck, Printer } from "lucide-react";
 import { Suspense } from "react";
 import OwnerShell from "@/components/owner-shell";
-import { getOwnerContext, getOwnerDashboardData } from "@/lib/owner-data";
+import { getOwnerContext, getOwnerDashboardData, getOwnerDashboardSetup, type OwnerContext } from "@/lib/owner-data";
 
 function money(amount: number) {
   return new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" }).format(amount);
 }
 
 function titleStatus(status: string) {
+  if (status === "completed") return "Collected";
   return status.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 async function DashboardContent() {
   const owner = await getOwnerContext();
-  const data = await getOwnerDashboardData(owner.shopId);
-  const metrics = data.metrics;
+
+  return (
+    <OwnerShell ownerName={owner.fullName} shopName={owner.shopName} shopActive={owner.shopActive} active="dashboard">
+      <div className="owner-page-content">
+        <header className="owner-page-heading">
+          <div>
+            <h1>Shop dashboard</h1>
+            <p>Orders and payments for {owner.shopName}.</p>
+          </div>
+          <Link href="/owner/orders" className="owner-secondary-link">
+            View print orders <ArrowRight size={17} aria-hidden="true" />
+          </Link>
+        </header>
+        <Suspense fallback={null}><DashboardNextStep owner={owner} /></Suspense>
+        <Suspense fallback={<p className="owner-dashboard-loading" role="status">Loading order counts and revenue.</p>}>
+          <DashboardStats shopId={owner.shopId} />
+        </Suspense>
+      </div>
+    </OwnerShell>
+  );
+}
+
+async function DashboardNextStep({ owner }: { owner: OwnerContext }) {
+  const { hasOrders, hasPrices } = await getOwnerDashboardSetup(owner.shopId);
+  if (hasOrders && hasPrices && owner.shopActive) return null;
+
+  return (
+    <section className="owner-next-step" aria-labelledby="owner-next-step-title">
+      {!hasPrices ? <>
+        <div>
+          <h2 id="owner-next-step-title">Set your printing prices</h2>
+          <p>Save a per-page price for at least one printing mode. Then come back here to place a test order.</p>
+        </div>
+        <Link href="/owner/services" className="owner-primary-link">Set prices <ArrowRight size={17} aria-hidden="true" /></Link>
+      </> : !owner.shopActive ? <>
+        <div>
+          <h2 id="owner-next-step-title">Open your shop</h2>
+          <p>Use the Shop closed switch above to let customers place orders.</p>
+        </div>
+      </> : <>
+        <div>
+          <h2 id="owner-next-step-title">Try your first print order</h2>
+          <ol>
+            <li>Upload a PDF and get an order QR.</li>
+            <li>Open QR scanner in the sidebar and present the order QR to the counter camera. Confirm payment there.</li>
+            <li>Open Printing queue to find the paid order and its files.</li>
+          </ol>
+        </div>
+        <Link href="/order" className="owner-primary-link" target="_blank" rel="noopener">
+          Open test order <ArrowRight size={17} aria-hidden="true" />
+        </Link>
+      </>}
+    </section>
+  );
+}
+
+async function DashboardStats({ shopId }: { shopId: number }) {
+  const data = await getOwnerDashboardData(shopId);
+  const { metrics } = data;
   const cards = [
-    { label: "Total print orders", value: Number(metrics.totalOrders ?? 0), icon: "▤", tone: "green" },
-    { label: "Awaiting payment", value: Number(metrics.awaitingPayment ?? 0), icon: "◷", tone: "amber" },
-    { label: "Paid and in progress", value: Number(metrics.activePrinting ?? 0), icon: "≋", tone: "blue" },
-    { label: "Ready for pickup", value: Number(metrics.readyForPickup ?? 0), icon: "✓", tone: "sage" },
+    { label: "Total print orders", value: Number(metrics.totalOrders ?? 0), icon: ClipboardList },
+    { label: "Awaiting payment", value: Number(metrics.awaitingPayment ?? 0), icon: Clock3 },
+    { label: "Waiting to print", value: Number(metrics.waitingToPrint ?? 0), icon: Printer },
+    { label: "Ready for pickup", value: Number(metrics.readyForPickup ?? 0), icon: PackageCheck },
   ];
   const hourly = Array.from({ length: 12 }, (_, index) => {
     const hour = index + 8;
@@ -27,20 +86,73 @@ async function DashboardContent() {
   });
   const peakHour = Math.max(...hourly, 0);
 
-  return <OwnerShell ownerName={owner.fullName} shopName={owner.shopName} shopActive={owner.shopActive} active="dashboard">
-    <div className="owner-page-content">
-      <div className="owner-page-heading"><div><div className="owner-date-line">SHOP OVERVIEW</div><h1>Good to see you, {owner.fullName.split(" ")[0]}.</h1><p>Here’s what’s happening at {owner.shopName} today.</p></div><Link href="/owner/services" className="owner-primary-link">View services <span>→</span></Link></div>
-      <section className="owner-metrics" aria-label="Shop performance">
-        {cards.map((card) => <article className="owner-metric-card" key={card.label}><div className={`owner-metric-icon ${card.tone}`}>{card.icon}</div><div><span>{card.label}</span><strong>{card.value.toLocaleString()}</strong></div><span className="metric-spark" aria-hidden="true">⌁</span></article>)}
+  return (
+    <>
+      <section className="owner-metrics" aria-label="Order counts">
+        {cards.map(({ label, value, icon: Icon }) => (
+          <article className="owner-metric-card" key={label}>
+            <div className="owner-metric-icon"><Icon size={19} aria-hidden="true" /></div>
+            <div><span>{label}</span><strong>{value.toLocaleString("en-PH")}</strong></div>
+          </article>
+        ))}
       </section>
-      <div className="owner-summary-row"><article className="revenue-card"><div className="panel-heading"><div><span className="panel-overline">TODAY’S SALES</span><h2>Revenue overview</h2></div><span className="revenue-period">Today</span></div><strong className="revenue-value">{money(data.revenueToday)}</strong><span className="revenue-caption">Paid transactions recorded today</span><div className="revenue-chart" aria-label="Hourly confirmed payment revenue"><div className="chart-gridline gridline-one" /><div className="chart-gridline gridline-two" /><div className="chart-gridline gridline-three" /><div className="chart-bars">{hourly.map((amount, index) => <i key={index} title={`${index + 8}:00 — ${money(amount)}`} style={{ height: peakHour ? `${Math.max(3, amount / peakHour * 100)}%` : "3%" }} />)}</div><div className="chart-labels"><span>8 AM</span><span>11 AM</span><span>2 PM</span><span>5 PM</span><span>7 PM</span></div></div><small className="chart-data-note">Hourly view · based on confirmed payments{peakHour === 0 ? " · no payments yet today" : ""}</small></article>
-        <article className="quick-services-card"><div className="panel-heading"><div><span className="panel-overline">WHAT YOU OFFER</span><h2>Services &amp; pricing</h2></div><Link href="/owner/services" className="panel-arrow" aria-label="View all services">↗</Link></div><div className="quick-service-count"><strong>{data.services.length}</strong><span>{data.services.length === 1 ? "service" : "services"} listed</span></div>{data.services.length ? <div className="quick-service-list">{data.services.slice(0, 4).map((service) => <div className="quick-service-item" key={service.id}><span className="quick-service-icon">{service.category === "printing" ? "▤" : "✳"}</span><span><strong>{service.service_name}</strong><small>{service.is_available ? "Available" : "Currently unavailable"}</small></span><span className={`service-state-dot ${service.is_available ? "on" : "off"}`} /></div>)}</div> : <p className="empty-services-note">Add a service and its prices to start accepting print orders.</p>}<Link href="/owner/services" className="all-services-link">View all services <span>→</span></Link></article></div>
-      <section className="recent-orders-panel"><div className="panel-heading"><div><span className="panel-overline">LATEST ACTIVITY</span><h2>Recent print orders</h2></div><span className="recent-total">{data.recentJobs.length} recent</span></div>{data.recentJobs.length ? <div className="owner-table-wrap"><table className="owner-table"><thead><tr><th>JOB</th><th>DOCUMENT</th><th>TYPE</th><th>STATUS</th><th>TOTAL</th><th>RECEIVED</th></tr></thead><tbody>{data.recentJobs.map((job) => <tr key={job.job_code}><td><strong className="job-code">{job.job_code}</strong></td><td><span className="document-cell"><span>PDF</span>{job.document_name ?? "Document"}</span></td><td><span className={`job-type ${job.print_type}`}>{job.print_type}</span></td><td><span className={`job-status ${job.status.replaceAll("_", "-")}`}>{titleStatus(job.status)}</span></td><td>{money(Number(job.total_price))}</td><td>{new Date(job.created_at).toLocaleDateString("en-PH", { month: "short", day: "numeric" })}</td></tr>)}</tbody></table></div> : <div className="owner-empty-state"><span>▤</span><strong>No print orders yet</strong><p>New customer orders for your shop will show up here.</p></div>}</section>
-      <div className="owner-bottom-note"><span>i</span> Dashboard data is scoped to {owner.shopName}. Only payments confirmed by your shop appear in today’s sales.</div>
-    </div>
-  </OwnerShell>;
+
+      <section className="revenue-card owner-dashboard-revenue">
+        <div className="panel-heading"><h2>Today&apos;s revenue</h2></div>
+        <strong className="revenue-value">{money(data.revenueToday)}</strong>
+        <span className="revenue-caption">Confirmed payments</span>
+        <dl className="daily-payment-summary">
+          <div><dt>Cash</dt><dd>{money(data.paymentSummary.cash.amount)} <small>{data.paymentSummary.cash.count} paid</small></dd></div>
+          <div><dt>QR payments</dt><dd>{money(data.paymentSummary.qr.amount)} <small>{data.paymentSummary.qr.count} paid</small></dd></div>
+        </dl>
+        <div className="revenue-chart" aria-label="Hourly confirmed payment revenue">
+          <div className="chart-gridline gridline-one" />
+          <div className="chart-gridline gridline-two" />
+          <div className="chart-gridline gridline-three" />
+          <div className="chart-bars">
+            {hourly.map((amount, index) => (
+              <i key={index} title={formatHour(index + 8) + " · " + money(amount)} style={{ height: peakHour ? (amount / peakHour * 100) + "%" : "0" }} />
+            ))}
+          </div>
+          <div className="chart-labels" aria-hidden="true"><span>8 AM</span><span>11 AM</span><span>2 PM</span><span>5 PM</span><span>7 PM</span></div>
+        </div>
+        <small className="chart-data-note">{peakHour === 0 ? "No payments recorded from 8 AM to 7 PM." : "Payments recorded by hour, 8 AM to 7 PM."}</small>
+      </section>
+
+      <section className="recent-orders-panel">
+        <div className="panel-heading"><h2>Recent print orders</h2></div>
+        {data.recentJobs.length ? (
+          <div className="owner-table-wrap">
+            <table className="owner-table">
+              <thead><tr><th>Job</th><th>Document</th><th>Status</th><th>Total</th><th>Received</th></tr></thead>
+              <tbody>
+                {data.recentJobs.map((job) => (
+                  <tr key={job.job_code}>
+                    <td><strong className="job-code">{job.job_code}</strong></td>
+                    <td>{job.document_name ?? "Document"}</td>
+                    <td><span className={"job-status " + job.status.replaceAll("_", "-")}>{titleStatus(job.status)}</span></td>
+                    <td>{money(Number(job.total_price))}</td>
+                    <td>{new Date(job.created_at).toLocaleDateString("en-PH", { month: "short", day: "numeric" })}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="owner-empty-state">
+            <strong>No print orders yet</strong>
+            <p>Customer orders will appear here.</p>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+function formatHour(hour: number) {
+  return (hour % 12 || 12) + (hour < 12 ? " AM" : " PM");
 }
 
 export default function OwnerDashboardPage() {
-  return <Suspense fallback={<div className="owner-loading">Loading your shop dashboard…</div>}><DashboardContent /></Suspense>;
+  return <Suspense fallback={<div className="owner-loading">Loading your shop dashboard.</div>}><DashboardContent /></Suspense>;
 }

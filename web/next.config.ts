@@ -1,9 +1,19 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  devIndicators: false,
   cacheComponents: true,
   partialPrefetching: true,
+  experimental: {
+    // Next.js 16.4 can repeatedly reload tabs after restoring its development build cache.
+    turbopackFileSystemCacheForDev: false,
+  },
+  headers() {
+    return [{ source: "/owner/queue/pair", headers: [
+      { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+      { key: "Referrer-Policy", value: "no-referrer" },
+    ] }];
+  },
   turbopack: {
     rules: {
       "*.css": {

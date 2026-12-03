@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { LogOut } from "lucide-react";
 import { useState } from "react";
 
 export default function OwnerLogout() {
@@ -18,5 +19,7 @@ export default function OwnerLogout() {
     }
   }
 
-  return <button className="owner-logout" type="button" onClick={logout} disabled={busy}>{busy ? "Signing out…" : "Sign out"}<span>↗</span></button>;
+  return <button className="owner-logout" type="button" onClick={logout} disabled={busy}>
+    <LogOut size={15} aria-hidden="true" /> {busy ? "Signing out…" : "Sign out"}
+  </button>;
 }

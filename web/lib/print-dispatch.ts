@@ -1,0 +1,159 @@
+import "server-only";
+import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { PDFDocument } from "pdf-lib";
+import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
+import { db } from "@/lib/db";
+import { planPrintBatch, printBatchLookahead } from "@/lib/print-batch";
+import { printColors, type PrintColor } from "@/lib/print-colors";
+import { appendPrintPages, maxAutomaticPages, maxAutomaticPdfBytes, type PrintRange } from "@/lib/print-pdf";
+import type { DispatchState, PrinterView } from "@/lib/print-queue";
+
+export type DispatchRow = RowDataPacket & {
+  job_id: number; attempt_id: string; lease: string | null; state: DispatchState; updated_ms: number; error: string | null;
+  held_ms?: number | null;
+  reader_run_id?: string | null;
+};
+
+const printAttemptTimeoutMs = 180_000;
+
+export function effectivePrintState(row: Pick<DispatchRow, "state" | "updated_ms">, now = Date.now()): DispatchState {
+  if (row.state === "preparing" && now - row.updated_ms > printAttemptTimeoutMs) return "failed";
+  if (row.state === "sending" && now - row.updated_ms > printAttemptTimeoutMs) return "review";
+  return row.state;
+}
+
+export const busyDispatchStates: DispatchState[] = ["requested", "preparing", "sending"];
+
+export function blocksAutoPrint(row: Pick<DispatchRow, "state" | "updated_ms" | "held_ms">, now = Date.now()) {
+  return !row.held_ms && effectivePrintState(row, now) === "review";
+}
+
+export function awaitingSpoolerUpdate(
+  attempts: Pick<DispatchRow, "state" | "updated_ms">[], lastSeen: number, now = Date.now(),
+) {
+  return attempts.some((attempt) => attempt.state === "submitted"
+    && (lastSeen <= attempt.updated_ms || now - attempt.updated_ms < 4_000));
+}
+
+export async function readPrintAutomation(shopId: number, connection: Pick<Pool, "query"> = db) {
+  try {
+    const [[row]] = await connection.query<(RowDataPacket & { enabled: number; batch_job_ids: unknown; loaded_paper: string | null })[]>(
+      "SELECT enabled, batch_job_ids, loaded_paper FROM shop_print_automation WHERE shop_id = ?", [shopId],
+    );
+    const saved = row?.batch_job_ids;
+    const batchIds = Array.isArray(saved) ? saved.filter((id): id is number => Number.isSafeInteger(id) && id > 0).slice(0, 4) : [];
+    return { enabled: Boolean(row?.enabled), batchIds, loadedPaper: row?.loaded_paper ?? null };
+  } catch (failure) {
+    const { code } = failure as { code?: string };
+    if (code === "ER_NO_SUCH_TABLE") return undefined;
+    if (code !== "ER_BAD_FIELD_ERROR") throw failure;
+    const [[legacy]] = await connection.query<(RowDataPacket & { enabled: number })[]>(
+      "SELECT enabled FROM shop_print_automation WHERE shop_id = ?", [shopId],
+    );
+    return { enabled: Boolean(legacy?.enabled), batchIds: undefined, loadedPaper: undefined };
+  }
+}
+
+async function paidPrintCandidates(shopId: number, connection: Pick<Pool, "query">, limit: number, reserved?: number[]) {
+  const [jobs] = await connection.query<(RowDataPacket & {
+    id: number; job_code: string; paper: string; color: string; copies: number; orientation: string;
+  })[]>(`SELECT j.id, j.job_code, p.paper_size AS paper, p.color_mode AS color, p.copies, p.orientation
+    FROM print_jobs j JOIN print_settings p ON p.job_id = j.id
+    LEFT JOIN shop_print_dispatches d ON d.job_id = j.id
+    LEFT JOIN shop_printer_job_links l ON l.job_id = j.id
+    WHERE j.shop_id = ? AND j.status = 'queued' AND j.paid_at IS NOT NULL AND d.job_id IS NULL AND l.job_id IS NULL
+    ${reserved ? "AND j.id IN (?)" : ""} ORDER BY j.paid_at, j.id LIMIT ?`,
+    reserved ? [shopId, reserved, limit] : [shopId, limit]);
+  return jobs;
+}
+
+export async function nextPaidPrint(shopId: number, connection: PoolConnection) {
+  const [job] = await paidPrintCandidates(shopId, connection, 1);
+  return job;
+}
+
+export async function nextPaidBatch(shopId: number, connection: Pick<Pool, "query">, reserved: number[]) {
+  const remaining = reserved.length ? await paidPrintCandidates(shopId, connection, reserved.length, reserved) : [];
+  if (remaining.length) return planPrintBatch(remaining, reserved);
+  return planPrintBatch(await paidPrintCandidates(shopId, connection, printBatchLookahead), []);
+}
+
+export async function reconcileReaderRun(connection: PoolConnection, shopId: number, runId: string) {
+  const now = Date.now();
+  const expiredBefore = now - printAttemptTimeoutMs;
+  await connection.execute(`UPDATE shop_print_dispatches d JOIN print_jobs j ON j.id = d.job_id
+    SET d.state = 'requested', d.lease = NULL, d.reader_run_id = NULL, d.error = NULL, d.updated_ms = ?
+    WHERE d.shop_id = ? AND j.status IN ('queued','printing') AND d.state = 'preparing'
+      AND (d.reader_run_id <> ? OR (d.reader_run_id IS NULL AND d.updated_ms < ?))`, [now, shopId, runId, expiredBefore]);
+  await connection.execute(`UPDATE shop_print_dispatches d JOIN print_jobs j ON j.id = d.job_id
+    SET d.state = 'review', d.lease = NULL, d.reader_run_id = NULL,
+        d.error = 'The reader restarted after sending began. Check the printed output.', d.updated_ms = ?
+    WHERE d.shop_id = ? AND j.status IN ('queued','printing') AND d.state = 'sending'
+      AND (d.reader_run_id <> ? OR (d.reader_run_id IS NULL AND d.updated_ms < ?))`, [now, shopId, runId, expiredBefore]);
+}
+
+export function printerCanAccept(printer: PrinterView | null) {
+  return Boolean(printer?.canPrint && !printer.switchingTo && printer.jobs.length === 0 && printer.status === "No issue reported");
+}
+
+export function newAttemptId() { return randomBytes(16).toString("hex"); }
+
+export async function printTransaction<T>(run: (connection: PoolConnection) => Promise<T>) {
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const result = await run(connection);
+    await connection.commit();
+    return result;
+  } catch (failure) {
+    await connection.rollback();
+    throw failure;
+  } finally {
+    connection.release();
+  }
+}
+
+export async function printDocuments(jobId: number, connection: Pick<Pool, "query"> = db) {
+  const [files] = await connection.query<(RowDataPacket & { file_path: string; original_filename: string; deleted_at: Date | null;
+    expires_at: Date | null; page_ranges: PrintRange[] | string | null })[]>(`SELECT original_filename, file_path, deleted_at, expires_at, page_ranges
+    FROM documents WHERE job_id = ? ORDER BY id`, [jobId]);
+  const now = new Date();
+  if (!files.length || files.some((file) => file.deleted_at || (file.expires_at && file.expires_at <= now))) {
+    throw new Error("Original files have expired or are unavailable.");
+  }
+  if (files.some((file) => !/\.pdf$/i.test(file.original_filename))) throw new Error("Automatic printing needs a PDF for every file.");
+  return files;
+}
+
+export async function mixedPageColors(jobId: number, connection: PoolConnection) {
+  const files = await printDocuments(jobId, connection);
+  const sequence: PrintColor[] = [];
+  for (const file of files) {
+    const ranges = typeof file.page_ranges === "string" ? JSON.parse(file.page_ranges) as PrintRange[] : file.page_ranges;
+    if (!ranges?.length) throw new Error("Color settings are missing for this order.");
+    for (const { start, end, color } of ranges) {
+      if (!color || !printColors.includes(color) || !Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start
+        || sequence.length + end - start + 1 > maxAutomaticPages) throw new Error("Color settings are invalid for this order.");
+      sequence.push(...Array<PrintColor>(end - start + 1).fill(color));
+    }
+  }
+  if (new Set(sequence).size !== 2) throw new Error("Mixed print settings are incomplete for this order.");
+  return sequence;
+}
+
+export async function buildPrintPdf(jobId: number) {
+  const files = await printDocuments(jobId);
+  const output = await PDFDocument.create();
+  const root = path.resolve(process.cwd(), "storage", "documents") + path.sep;
+  for (const file of files) {
+    const filename = path.resolve(process.cwd(), file.file_path);
+    if (!filename.startsWith(root)) throw new Error("Original file is unavailable.");
+    const ranges: PrintRange[] | null = typeof file.page_ranges === "string" ? JSON.parse(file.page_ranges) : file.page_ranges;
+    await appendPrintPages(output, await readFile(filename), ranges ?? []);
+  }
+  const data = await output.save();
+  if (data.byteLength > maxAutomaticPdfBytes) throw new Error("The selected PDF is too large to send as one batch.");
+  return new Uint8Array(data);
+}
