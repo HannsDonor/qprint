@@ -13,6 +13,10 @@ export function pageNumbers(ranges: PrintRange[]) {
   return ranges.flatMap(({ start, end }) => Array.from({ length: end - start + 1 }, (_, index) => start + index));
 }
 
+export function pageRangeTextLimit(pageCount: number) {
+  return Math.max(1600, pageCount * (String(pageCount).length + 2));
+}
+
 export function parseColorPages(input: string, selected: number[]) {
   const result = new Set<number>();
   const allowed = new Set(selected);

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, openSync } from "node:fs";
 import { createConnection } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -67,5 +67,11 @@ async function start() {
 
 start().catch((error) => {
     console.error(error.message);
+    try {
+        mkdirSync(path.dirname(logPath), { recursive: true });
+        appendFileSync(logPath, `[${new Date().toISOString()}] Startup failed: ${error.message}\n`);
+    } catch (logError) {
+        console.error(`Could not write the startup log: ${logError.message}`);
+    }
     process.exitCode = 1;
 });

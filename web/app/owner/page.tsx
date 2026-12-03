@@ -52,7 +52,7 @@ async function DashboardNextStep({ owner }: { owner: OwnerContext }) {
       </> : !owner.shopActive ? <>
         <div>
           <h2 id="owner-next-step-title">Open your shop</h2>
-          <p>Use the Shop closed switch above to let customers place orders.</p>
+          <p>Turn orders back on to accept payments during shop hours.</p>
         </div>
       </> : <>
         <div>

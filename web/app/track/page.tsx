@@ -5,12 +5,14 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { Printer } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import PickupAlertButton from "./pickup-alert-button";
+import EditOrder from "./edit-order";
 import "../order/order-flow.css";
 
 type Order = {
   jobCode: string; shopName: string | null; total: string | null; status: string; notice: string | null;
   ordersAhead: number | null; reprintUntil: string | null; expiresAt: string | null;
   pickupAlertKey: string | null; trackingExpiresAt: string;
+  editable: boolean;
 };
 const statusMessages: Record<string, string> = {
   awaiting_payment: "Awaiting payment",
@@ -118,6 +120,7 @@ function TrackedOrder({ hash }: { hash: string }) {
             : <p>Show this QR at any participating QPrint shop. The counter will show that shop&apos;s total before you pay.</p>}
           {order.status === "awaiting_payment" && order.expiresAt && <p>Pay by {pickupTime.format(new Date(order.expiresAt))}.</p>}
         </div>}
+        {result && order?.editable && <EditOrder jobCode={order.jobCode} qrToken={result.token} />}
         {result && order?.pickupAlertKey && <PickupAlertButton jobCode={order.jobCode} qrToken={result.token}
           publicKey={order.pickupAlertKey} expiresAt={order.trackingExpiresAt} />}
         {order?.status === "completed" && <div className="track-action">

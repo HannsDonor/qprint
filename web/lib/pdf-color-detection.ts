@@ -1,3 +1,5 @@
+import type { PrintColor } from "./print-colors";
+
 const scanSize = 900;
 
 export function containsColor(pixels: Uint8ClampedArray) {
@@ -10,7 +12,7 @@ export function containsColor(pixels: Uint8ClampedArray) {
   return false;
 }
 
-export async function detectPdfColor(file: File, pages: number[], signal: AbortSignal) {
+export async function detectPdfColor(file: File, pages: number[], signal: AbortSignal, onPage: (page: number, color: PrintColor) => void) {
   const pdfjs = await import("pdfjs-dist");
   signal.throwIfAborted();
   pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
@@ -19,12 +21,11 @@ export async function detectPdfColor(file: File, pages: number[], signal: AbortS
   const task = pdfjs.getDocument({ data, isEvalSupported: false, stopAtErrors: true, useSystemFonts: true });
   const abort = () => { void task.destroy().catch(() => undefined); };
   signal.addEventListener("abort", abort, { once: true });
+  const canvas = document.createElement("canvas");
   try {
     const pdf = await task.promise;
-    const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) throw new Error("Color detection is unavailable in this browser.");
-    const colorPages = [];
     for (const number of pages) {
       signal.throwIfAborted();
       const page = await pdf.getPage(number);
@@ -33,12 +34,13 @@ export async function detectPdfColor(file: File, pages: number[], signal: AbortS
       canvas.width = Math.max(1, Math.ceil(viewport.width));
       canvas.height = Math.max(1, Math.ceil(viewport.height));
       await page.render({ canvas, canvasContext: context, viewport, intent: "print" }).promise;
-      if (containsColor(context.getImageData(0, 0, canvas.width, canvas.height).data)) colorPages.push(number);
+      signal.throwIfAborted();
+      const color = containsColor(context.getImageData(0, 0, canvas.width, canvas.height).data) ? "colored" : "black_white";
       page.cleanup();
+      onPage(number, color);
     }
-    canvas.width = canvas.height = 0;
-    return colorPages;
   } finally {
+    canvas.width = canvas.height = 0;
     signal.removeEventListener("abort", abort);
     if (!signal.aborted) await task.destroy();
   }

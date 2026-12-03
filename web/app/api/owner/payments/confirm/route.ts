@@ -5,7 +5,7 @@ import { paymongoMerchant } from "@/lib/paymongo";
 import { blocksManualPayment, readPaymongoAttempt } from "@/lib/paymongo-orders";
 import { findPickupOrder, paymentConfirmationError, readPickupDetails } from "@/lib/pickup-order";
 import { printTransaction } from "@/lib/print-dispatch";
-import { PrintQuoteError, printAmount, quotePrintOrder } from "@/lib/print-quote";
+import { assertShopAcceptingOrders, PrintQuoteError, printAmount, QuoteChangedError, quotePrintOrder } from "@/lib/print-quote";
 import { checkOrderBeforePayment } from "@/lib/print-preflight";
 import { PaymentQueueError, queuePayment } from "@/lib/queue-payment";
 import { isSameOrigin } from "@/lib/same-origin";
@@ -31,21 +31,30 @@ export async function POST(request: Request) {
       if (blocksManualPayment(await readPaymongoAttempt(connection, job.id))) {
         throw new PaymentQueueError("This order has a QR Ph payment open. Check it in the counter scanner.");
       }
-      if (method === "gcash" && paymongoMerchant(shop.shopId)) {
+      if (method === "gcash" && paymongoMerchant(shop.shopId) && !job.manual_qr_payment) {
         throw new PaymentQueueError("This shop uses QR Ph for electronic payments.");
       }
-      const quote = job.shop_id === null ? await quotePrintOrder(connection, job.id, shop.shopId, true) : null;
-      if (quote && (body.quotedShopId !== shop.shopId || body.quotedTotalCents !== quote.totalCents)) {
-        return NextResponse.json({ code: "quote_changed", error: "The quote changed. Refresh the price before confirming." }, { status: 409 });
+      const manual = job.manual_qr_payment;
+      if (manual && (manual.shopId !== shop.shopId || method !== "gcash")) {
+        throw new PaymentQueueError("A GCash payment is open for this order.");
       }
+      if (method === "gcash" && !manual) throw new PaymentQueueError("Open the GCash payment before confirming it.");
+      if (method === "cash" && body.cashReceived !== true) throw new PaymentQueueError("Confirm the cash received before printing.");
+      const quote = manual ? manual.quote : job.shop_id === null ? await quotePrintOrder(connection, job.id, shop.shopId, true) : null;
+      if (!quote && !manual) await assertShopAcceptingOrders(connection, shop.shopId, true);
+      const total = quote ? printAmount(quote.totalCents) : manual ? printAmount(manual.totalCents) : job.total_price;
+      if (body.quotedShopId !== shop.shopId || body.quotedTotalCents !== Math.round(Number(total) * 100)
+        || (quote && body.quotedRevision !== quote.revision)) throw new QuoteChangedError();
       await checkOrderBeforePayment(connection, job.id, shop.shopId, quote?.settings);
       const receiptNumber = await queuePayment(connection, {
-        jobId: job.id, shopId: shop.shopId, quote, total: quote ? printAmount(quote.totalCents) : job.total_price,
+        jobId: job.id, shopId: shop.shopId, quote, total,
         method, confirmedBy: session.userId, reference: null, expiresAt: job.expires_at,
       });
+      if (manual) await connection.execute("UPDATE print_jobs SET manual_qr_payment = NULL WHERE id = ?", [job.id]);
       return NextResponse.json({ ok: true, jobCode: job.job_code, status: "queued", receiptNumber });
     });
   } catch (error) {
+    if (error instanceof QuoteChangedError) return NextResponse.json({ code: "quote_changed", error: error.message }, { status: 409 });
     if (error instanceof PrintQuoteError || error instanceof PaymentQueueError || error instanceof DocumentsUnavailableError) {
       return NextResponse.json({ error: error.message }, { status: 409 });
     }

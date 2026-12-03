@@ -255,6 +255,13 @@ function Send-QPrintDispatch($Body) {
         -ContentType 'application/json; charset=utf-8' -Body ($Body | ConvertTo-Json -Depth 5 -Compress)
 }
 
+function Update-QPrintPrintProgress($Command, [Diagnostics.Stopwatch]$Clock) {
+    if ($Command.testPrint -eq $true -or $Clock.Elapsed.TotalSeconds -lt 25) { return }
+    $Clock.Restart()
+    $Command.action = 'progress'
+    Send-QPrintDispatch $Command | Out-Null
+}
+
 function Send-NextQPrintJob {
     $attempt = Send-QPrintDispatch @{ action = 'claim'; mixedColor = $true; testPrint = $true; readerRunId = $readerRunId }
     if (-not $attempt -or -not $attempt.attemptId) { return }
@@ -265,6 +272,8 @@ function Send-NextQPrintJob {
     }
     $command = @{ attemptId = $attempt.attemptId; lease = $attempt.lease; action = 'pdf' }
     if ($attempt.testPrint -eq $true) { $command.testPrint = $true }
+    $progressClock = [Diagnostics.Stopwatch]::StartNew()
+    $onPagePrepared = { Update-QPrintPrintProgress $command $progressClock }
     $settings = $attempt.settings
     $directory = Join-Path ([IO.Path]::GetTempPath()) ('qprint-' + [Guid]::NewGuid().ToString('N'))
     $authorized = $false
@@ -278,8 +287,8 @@ function Send-NextQPrintJob {
         $validationColor = if ($settings.color -eq 'mixed') { 'colored' } else { $settings.color }
         [QPrint.PdfPrinter]::Validate($PrinterName, $settings.paper, $validationColor, $settings.orientation)
         $pages = @(
-            if ($PdfRenderer -eq 'Windows') { ConvertFrom-QPrintWindowsPdf $pdf $directory }
-            else { ConvertFrom-QPrintPdf $PdfRenderer $pdf $directory }
+            if ($PdfRenderer -eq 'Windows') { ConvertFrom-QPrintWindowsPdf $pdf $directory $onPagePrepared }
+            else { ConvertFrom-QPrintPdf $PdfRenderer $pdf $directory $onPagePrepared }
         )
         [string[]]$pageColors = @()
         if ($settings.color -eq 'mixed') {
@@ -299,7 +308,12 @@ function Send-NextQPrintJob {
         $command.action = 'begin'
         Send-QPrintDispatch $command | Out-Null
         $authorized = $true
-        [QPrint.PdfPrinter]::Send($PrinterName, $attempt.jobCode, $settings.paper, $settings.color, $settings.orientation, [int]$settings.copies, [string[]]$pages, $pageColors)
+        $progressClock.Restart()
+        $onPageSent = [Action]{
+            # A missed update after Windows accepted the job must not interrupt printing.
+            try { Update-QPrintPrintProgress $command $progressClock } catch { }
+        }
+        [QPrint.PdfPrinter]::Send($PrinterName, $attempt.jobCode, $settings.paper, $settings.color, $settings.orientation, [int]$settings.copies, [string[]]$pages, $pageColors, $onPageSent)
         $result = 'submitted'
     } catch {
         $result = if ($authorized) { 'review' } else { 'failed' }

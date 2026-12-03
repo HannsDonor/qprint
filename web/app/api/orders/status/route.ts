@@ -6,6 +6,8 @@ import { matchesToken, readTrackingLink, trackingExpiry } from "@/lib/pickup-ord
 import { effectivePrintState, type DispatchRow } from "@/lib/print-dispatch";
 import { reusableDocuments } from "@/lib/reprint-documents";
 import { pickupPushPublicKey } from "@/lib/pickup-web-push";
+import { blocksManualPayment, readPaymongoAttempt } from "@/lib/paymongo-orders";
+import type { ManualQrPayment } from "@/lib/pickup-order";
 
 const noStore = { "Cache-Control": "private, no-store" };
 export async function POST(request: Request) {
@@ -16,7 +18,8 @@ export async function POST(request: Request) {
   try {
     const [rows] = await db.query<(RowDataPacket & {
       id: number; job_code: string; shop_id: number | null; shop_name: string | null; qr_token_hash: string; status: string; expires_at: Date | null; created_at: Date; total_price: string; paid_at: Date | null;
-    })[]>(`SELECT j.id, j.job_code, j.shop_id, s.shop_name, j.qr_token_hash, j.status, j.expires_at, j.created_at, j.total_price, j.paid_at
+      manual_qr_payment?: ManualQrPayment | null;
+    })[]>(`SELECT j.*, s.shop_name
       FROM print_jobs j LEFT JOIN shops s ON s.id = j.shop_id WHERE j.job_code = ? LIMIT 1`, [pickup.jobCode]);
     const order = rows[0];
     const now = Date.now();
@@ -48,9 +51,11 @@ export async function POST(request: Request) {
       if (failure.code === "ER_BAD_FIELD_ERROR") return null;
       throw failure;
     }) : null;
+    const editable = status === "awaiting_payment" && order.shop_id === null && !order.manual_qr_payment
+      && !blocksManualPayment(await readPaymongoAttempt(db, order.id));
     return NextResponse.json({
       jobCode: order.job_code, shopName: order.shop_name, total: order.shop_name === null ? null : order.total_price,
-      status, notice, ordersAhead, reprintUntil: reuse?.expiresAt.toISOString() ?? null,
+      status, notice, editable, ordersAhead, reprintUntil: reuse?.expiresAt.toISOString() ?? null,
       expiresAt: order.expires_at?.toISOString() ?? null,
       pickupAlertKey: ["awaiting_payment", "paid", "queued", "printing", "on_hold"].includes(status) ? pickupPushPublicKey() : null,
       trackingExpiresAt: trackingExpiry(order).toISOString(),

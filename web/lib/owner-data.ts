@@ -215,6 +215,7 @@ export async function getOwnerQueue(shopId: number, { includeFiles = true } = {}
     const dispatch = attempt && state ? {
       state,
       held: attempt.held_ms === undefined ? undefined : Boolean(attempt.held_ms),
+      reprintPages: attempt.reprint_pages,
       error: attempt.error ?? (state === attempt.state ? null : timeoutMessage),
     } : undefined;
     const outputCheck = dispatch?.state !== "failed" && dispatch?.state !== "review"

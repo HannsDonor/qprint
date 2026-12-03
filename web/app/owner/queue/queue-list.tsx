@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronDown, Download, Printer, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import ReprintPagesForm from "@/components/reprint-pages-form";
 import { formatPages, pageNumbers, printColorLabels, printColors, type PrintColorMode } from "@/lib/print-colors";
 import { isActivePrintJob, isWaitingPrintJob, type PrintQueueData, type QueueJob, type WindowsJob } from "@/lib/print-queue";
 import ReaderSetup from "./reader-setup";
@@ -128,8 +129,13 @@ function QueueOrderDetails({ job, counter, available, canPrint, onChange }: { jo
     {job.dispatch && ["requested", "preparing"].includes(job.dispatch.state) && <Button type="button" variant="outline" disabled={busy} onClick={() => void update("cancel")}>Cancel print request</Button>}
     {dispatch && ["failed", "review", "submitted"].includes(dispatch.state) && !job.print && <div className="print-retry">
       {retryRequiresCheck && <label><input type="checkbox" checked={checkedOutput} onChange={(event) => setCheckedOutput(event.target.checked)} /> I checked the printed pages and the printer queue. This order still needs to print.</label>}
-      <Button type="button" variant="outline" disabled={busy || (retryRequiresCheck && !checkedOutput) || !canPrint} onClick={() => void update("retry")}>Print again</Button>
+      <Button type="button" variant="outline" disabled={busy || (retryRequiresCheck && !checkedOutput) || !canPrint} onClick={() => void update("retry")}>
+        {dispatch.reprintPages ? `Retry pages ${formatPages(dispatch.reprintPages)}` : "Print again"}
+      </Button>
     </div>}
+    {!job.print && job.files.some((file) => file.ranges.length > 0)
+      && (job.manualLinked || (dispatch && ["failed", "review", "submitted"].includes(dispatch.state)))
+      && <ReprintPagesForm jobId={job.id} paper={settings?.paper} disabled={busy || !canPrint} onChange={onChange} />}
     <Button type="button" variant="outline" disabled={busy || (job.dispatch !== undefined && ["requested", "preparing", "sending"].includes(job.dispatch.state))} onClick={() => void update("ready")}>Mark ready for pickup</Button>
     {(job.print || dispatch?.error || available.length > 0) && <details className="printer-reader-setup">
       <summary>Printer details</summary>
@@ -153,7 +159,7 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
   initialQueue: PrintQueueData;
   refreshKey?: number;
   counter?: boolean;
-  pendingOrder?: { jobCode: string; total: string } | null;
+  pendingOrder?: { jobCode: string; total: string | null } | null;
 }) {
   const [data, setData] = useState(initialQueue);
   const [revision, setRevision] = useState(0);
@@ -388,7 +394,8 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
             onSelect={() => setSelectedCode(selected ? null : job.job_code)}
           />;
         })}
-        {pendingOrder && <QueueLine marker="—" title={pendingOrder.jobCode} description={`At the counter · ${currency.format(Number(pendingOrder.total))}`} status="Awaiting payment" />}
+        {pendingOrder && <QueueLine marker="-" title={pendingOrder.jobCode}
+          description={pendingOrder.total === null ? "At the counter" : `At the counter · ${currency.format(Number(pendingOrder.total))}`} status="Awaiting payment" />}
       </ol> : <p className="print-lane-empty">No jobs in the queue.</p>}
       {selectedJob && <section key={selectedJob.id} ref={details} tabIndex={-1} id="print-order-details" className="print-lane-selection" aria-labelledby="print-order-details-title">
         <div className="print-lane-selection-heading">

@@ -15,7 +15,7 @@ export async function POST(request: Request) {
   if (!token) return error("A printer reader token is required.", 401);
   const body = await request.json().catch(() => null);
   const action = body?.action;
-  if (action !== "claim" && (!["pdf", "begin", "finish", "release"].includes(action) || !/^[a-f\d]{32}$/.test(body?.attemptId ?? "") || !/^[a-f\d]{64}$/.test(body?.lease ?? ""))) {
+  if (action !== "claim" && (!["pdf", "begin", "finish", "release", "progress"].includes(action) || !/^[a-f\d]{32}$/.test(body?.attemptId ?? "") || !/^[a-f\d]{64}$/.test(body?.lease ?? ""))) {
     return error("Invalid print dispatch request.", 400);
   }
   if (action === "finish" && !["failed", "submitted", "review"].includes(body.state)) return error("Invalid print result.", 400);
@@ -29,12 +29,12 @@ export async function POST(request: Request) {
         if (!test || effectivePrintState(test) !== "preparing") return error("This test page is no longer available.");
         return new Response(new Uint8Array(await buildPrinterTestPage()), { headers: { "Content-Type": "application/pdf", "Cache-Control": "no-store" } });
       }
-      const [dispatches] = await db.query<DispatchRow[]>(`SELECT d.job_id, d.state, d.updated_ms FROM shop_print_dispatches d
+      const [dispatches] = await db.query<DispatchRow[]>(`SELECT d.* FROM shop_print_dispatches d
         JOIN shop_printer_monitors m ON m.shop_id = d.shop_id
         WHERE m.token_hash = ? AND d.attempt_id = ? AND d.lease = ?`, [printerTokenHash(token), body.attemptId, body.lease]);
       const dispatch = dispatches[0];
       if (!dispatch || effectivePrintState(dispatch) !== "preparing") return error("This print attempt is no longer available.");
-      const pdf = await buildPrintPdf(dispatch.job_id);
+      const pdf = await buildPrintPdf(dispatch.job_id, dispatch.reprint_pages);
       return new Response(pdf, { headers: { "Content-Type": "application/pdf", "Cache-Control": "no-store" } });
     }
 
@@ -60,7 +60,7 @@ export async function POST(request: Request) {
         // Wait for a new idle Windows report after the preceding job was handed to the spooler.
         if (awaitingSpoolerUpdate(test ? [...inFlight, test] : inFlight, monitors[0].last_seen_ms ?? 0, now)) return empty();
 
-        const [candidates] = await connection.query<(RowDataPacket & { id: number; attempt_id: string; job_code: string; paper: string; color: string; copies: number; orientation: string })[]>(`SELECT d.job_id AS id, d.attempt_id, j.job_code,
+        const [candidates] = await connection.query<(DispatchRow & { id: number; job_code: string; paper: string; color: string; copies: number; orientation: string })[]>(`SELECT d.*, d.job_id AS id, j.job_code,
           p.paper_size AS paper, p.color_mode AS color, p.copies, p.orientation
           FROM shop_print_dispatches d JOIN print_jobs j ON j.id = d.job_id JOIN print_settings p ON p.job_id = j.id
           LEFT JOIN shop_printer_job_links l ON l.job_id = j.id
@@ -84,10 +84,18 @@ export async function POST(request: Request) {
         const jobId = job.id;
         const attemptId = requested?.attempt_id ?? newAttemptId();
         const lease = randomBytes(32).toString("hex");
+        const selection = requested?.reprint_pages;
+        let color = job.color;
         let pageColors;
         let failureMessage = null;
         try {
-          if (job.color === "mixed") pageColors = await mixedPageColors(jobId, connection);
+          if (color === "mixed") {
+            pageColors = await mixedPageColors(jobId, connection, selection);
+            if (selection && new Set(pageColors).size === 1) {
+              color = pageColors[0];
+              pageColors = undefined;
+            }
+          }
         } catch (failure) {
           failureMessage = failure instanceof Error ? failure.message.slice(0, 240) : "Could not read the color pages.";
         }
@@ -103,7 +111,8 @@ export async function POST(request: Request) {
           }
         }
         if (failureMessage) return empty();
-        return NextResponse.json({ attemptId, lease, jobCode: job.job_code, settings: { paper: job.paper, color: job.color, copies: job.copies, orientation: job.orientation, pageColors } });
+        return NextResponse.json({ attemptId, lease, jobCode: job.job_code,
+          settings: { paper: job.paper, color, copies: selection ? 1 : job.copies, orientation: job.orientation, pageColors } });
       }
 
       if (body.testPrint === true) {
@@ -138,6 +147,15 @@ export async function POST(request: Request) {
         WHERE id = ? AND paid_at IS NOT NULL FOR UPDATE`, [dispatch.job_id]);
       const job = jobs[0];
       if (!job || !["queued", "printing"].includes(job.status)) return error("This order is no longer in the paid queue.");
+
+      if (action === "progress") {
+        const now = Date.now();
+        if (!["preparing", "sending"].includes(effectivePrintState(dispatch, now))) {
+          return error("This print attempt is no longer active.");
+        }
+        await connection.execute("UPDATE shop_print_dispatches SET updated_ms = ? WHERE job_id = ?", [now, dispatch.job_id]);
+        return empty();
+      }
 
       if (action === "release") {
         if (effectivePrintState(dispatch) !== "preparing") return error("This attempt cannot be returned to the queue.");

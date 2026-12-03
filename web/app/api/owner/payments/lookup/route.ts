@@ -4,7 +4,9 @@ import { findOwnerShop } from "@/lib/owner-data";
 import { paymongoMerchant } from "@/lib/paymongo";
 import { blocksManualPayment, counterPaymongoPayment, readPaymongoAttempt, syncPaymongoOrder } from "@/lib/paymongo-orders";
 import { findPickupOrder, paymentConfirmationError, readPickupDetails } from "@/lib/pickup-order";
-import { PrintQuoteError, printAmount, quotePrintOrder } from "@/lib/print-quote";
+import { assertShopAcceptingOrders, PrintQuoteError, printAmount, quotePrintOrder } from "@/lib/print-quote";
+import { readOrderPrintSettings } from "@/lib/order-print-settings";
+import { readShopPresets } from "@/lib/shop-print-settings";
 import { checkOrderBeforePayment } from "@/lib/print-preflight";
 import { isSameOrigin } from "@/lib/same-origin";
 import { canOperateCounter, getOwnerSession } from "@/lib/session";
@@ -38,18 +40,32 @@ export async function POST(request: Request) {
     }
     const reserved = attempt && blocksManualPayment(attempt) ? attempt : null;
     if (reserved && reserved.shop_id !== shop.shopId) return NextResponse.json({ error: "This order has a QR Ph payment open at another shop." }, { status: 409 });
-    const quote = order.shop_id === null
-      ? reserved?.quote_snapshot ?? await quotePrintOrder(db, order.id, shop.shopId)
-      : null;
-    if (order.status === "awaiting_payment" && !reserved) {
-      await checkOrderBeforePayment(db, order.id, shop.shopId, quote?.settings);
+    const manual = order.manual_qr_payment ?? null;
+    if (manual && manual.shopId !== shop.shopId) return NextResponse.json({ error: "This order has a GCash payment open at another shop." }, { status: 409 });
+    let quote = reserved?.quote_snapshot ?? manual?.quote ?? null;
+    let checkoutIssue: string | null = null;
+    const editable = order.status === "awaiting_payment" && order.shop_id === null && !reserved && !manual;
+    const settings = editable ? await readOrderPrintSettings(db, order.id) : null;
+    if (order.status === "awaiting_payment" && !reserved && !manual) {
+      try {
+        if (order.shop_id === null) quote = await quotePrintOrder(db, order.id, shop.shopId);
+        else await assertShopAcceptingOrders(db, shop.shopId);
+        await checkOrderBeforePayment(db, order.id, shop.shopId, quote?.settings);
+      } catch (failure) {
+        if (!(failure instanceof PrintQuoteError)) throw failure;
+        checkoutIssue = failure.message;
+      }
     }
     return NextResponse.json({
-      jobCode: order.job_code, total: quote ? printAmount(quote.totalCents) : order.total_price,
+      jobCode: order.job_code, shopId: shop.shopId, total: quote ? printAmount(quote.totalCents) : manual ? printAmount(manual.totalCents)
+        : order.shop_id === null ? null : order.total_price,
       quote: quote ? {
-        shopId: shop.shopId, totalCents: quote.totalCents, ...quote.settings,
+        shopId: shop.shopId, totalCents: quote.totalCents, revision: quote.revision, ...quote.settings,
         items: quote.items.map(({ mode, quantity, unitPriceCents, subtotalCents }) => ({ mode, quantity, unitPriceCents, subtotalCents })),
       } : null,
+      settings: settings?.settings ?? null, settingsRevision: settings?.revision ?? null,
+      presets: settings ? await readShopPresets(db, shop.shopId) : [],
+      manualPaymentOpen: Boolean(manual), checkoutIssue,
       shopName: shop.shopName, inQueue, collected, pickupJobId: readyForPickup ? order.id : null,
       paymongoEnabled: Boolean(paymongoMerchant(shop.shopId)),
       qrPayment: reserved ? counterPaymongoPayment(reserved) : null,

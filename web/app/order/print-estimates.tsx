@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { PrintColor } from "@/lib/print-colors";
 import { estimatePrintTotal } from "@/lib/print-estimate";
 import type { PrintShop } from "@/lib/print-shops";
+import { nextOpeningMessage } from "@/lib/shop-hours";
 
 const money = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
 
@@ -33,7 +34,8 @@ export default function PrintEstimates({ paper, pages, copies }: {
     if (printer && (!printer.paperSizes.includes(paper) || (pages.colored > 0 && !printer.color))) return [];
     const total = estimatePrintTotal(shop.prices, paper, pages, copies);
     return total === null ? [] : [{ shop, total, confirmed: Boolean(shop.live?.available && printer) }];
-  }).sort((a, b) => Number(b.confirmed) - Number(a.confirmed)
+  }).sort((a, b) => Number(b.shop.availability.open) - Number(a.shop.availability.open)
+    || Number(b.confirmed) - Number(a.confirmed)
     || (a.shop.live?.orders ?? Infinity) - (b.shop.live?.orders ?? Infinity)
     || a.total - b.total).slice(0, 3);
   return <section className="order-price-estimates" aria-labelledby="order-price-estimates-title">
@@ -44,7 +46,8 @@ export default function PrintEstimates({ paper, pages, copies }: {
         const wait = ahead === 0 ? "No orders ahead" : `${ahead} ${ahead === 1 ? "order" : "orders"} ahead`;
         return <li key={shop.id}>
           <span><strong>{shop.name}</strong><small>{shop.address}</small>
-            <small>{confirmed ? wait : "Check printer availability with the shop"}</small>
+            <small>{!shop.availability.open ? nextOpeningMessage(shop.availability.opensAt)
+              : confirmed ? wait : "Check printer availability with the shop"}</small>
           </span>
           <b>{money.format(total / 100)}</b>
         </li>;

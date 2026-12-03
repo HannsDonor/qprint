@@ -1,0 +1,41 @@
+.shop-print-form, .shop-hours-fields, .shop-preset-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.shop-print-check, .shop-print-actions, .shop-preset-list li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.shop-hours-day, .shop-print-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr));
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.shop-hours-day input[type="time"] {
+  width: 100%;
+  border: 1px solid #cbd5d1;
+  border-radius: 0.375rem;
+  padding: 0.4rem;
+}
+
+.shop-preset-list {
+  margin: 0.75rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shop-preset-list li > div {
+  flex: 1 1 8rem;
+  overflow-wrap: anywhere;
+}
+
+.shop-preset-list small {
+  display: block;
+  color: #46574e;
+}

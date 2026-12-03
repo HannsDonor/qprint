@@ -6,7 +6,7 @@ import { attachPaymongoQr, createPaymongoIntent, paymongoMerchant, paymongoQrIma
 import { findPickupOrder, paymentConfirmationError, type readPickupDetails } from "@/lib/pickup-order";
 import { checkOrderBeforePayment } from "@/lib/print-preflight";
 import { printTransaction } from "@/lib/print-dispatch";
-import { printAmount, quotePrintOrder } from "@/lib/print-quote";
+import { assertShopAcceptingOrders, printAmount, QuoteChangedError, quotePrintOrder } from "@/lib/print-quote";
 import { PaymentQueueError, queuePayment, type PaymentQuote } from "@/lib/queue-payment";
 
 type Attempt = RowDataPacket & {
@@ -42,10 +42,10 @@ export function counterPaymongoPayment(attempt: Attempt) {
 }
 
 export async function reservePaymongoOrder({
-  merchant, shopId, pickup, totalCents, quotedShopId,
+  merchant, shopId, pickup, totalCents, quotedShopId, quotedRevision,
 }: {
   merchant: Merchant; shopId: number; pickup: NonNullable<ReturnType<typeof readPickupDetails>>;
-  totalCents: unknown; quotedShopId: unknown;
+  totalCents: unknown; quotedShopId: unknown; quotedRevision: unknown;
 }) {
   return printTransaction(async (connection) => {
     const result = await findPickupOrder(connection, shopId, pickup, true);
@@ -53,6 +53,7 @@ export async function reservePaymongoOrder({
     const job = result.order;
     const blocked = paymentConfirmationError(job);
     if (blocked) throw new PaymongoOrderError(blocked);
+    if (job.manual_qr_payment) throw new PaymongoOrderError("This order has a GCash payment open.");
     const existing = await readPaymongoAttempt(connection, job.id);
     if (blocksManualPayment(existing)) {
       if (existing!.shop_id !== shopId) throw new PaymongoOrderError("This order has a QR Ph payment open at another shop.");
@@ -62,9 +63,10 @@ export async function reservePaymongoOrder({
       throw new PaymongoOrderError("This order expires too soon for QR Ph. Use cash or create a new order.");
     }
     const quote = job.shop_id === null ? await quotePrintOrder(connection, job.id, shopId, true) : null;
+    if (!quote) await assertShopAcceptingOrders(connection, shopId, true);
     await checkOrderBeforePayment(connection, job.id, shopId, quote?.settings);
     const amount = quote?.totalCents ?? Math.round(Number(job.total_price) * 100);
-    if (quote && (quotedShopId !== shopId || totalCents !== amount)) throw new PaymongoOrderError("The quote changed. Refresh the price before creating a payment QR.");
+    if (quotedShopId !== shopId || totalCents !== amount || (quote && quotedRevision !== quote.revision)) throw new QuoteChangedError();
     if (amount < 100) throw new PaymongoOrderError("QR Ph requires a total of at least ₱1.00.");
 
     // Reserve the PDFs so a payment received near the order deadline can still be printed.

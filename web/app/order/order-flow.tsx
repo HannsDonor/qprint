@@ -3,21 +3,23 @@
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Upload, X } from "lucide-react";
-import { bytesPerMB, maxAutomaticPages, maxOrderFiles, maxOrderUploadMB, maxPdfFileMB, printPageOrientation, printPaperSizes, type PrintOrientation } from "@/lib/print-pdf";
+import { bytesPerMB, maxOrderFiles, maxOrderUploadMB, maxPdfFileMB, printPaperSizes, readPrintPageLayouts, type PrintOrientation, type PrintPageLayout } from "@/lib/print-pdf";
 import { formatPages, oppositePrintColor, pageNumbers, printColorLabels, printColors, type PrintColor, type PrintColorMode } from "@/lib/print-colors";
-import { detectPdfColor } from "@/lib/pdf-color-detection";
 import type { OrderResult } from "./order-confirmation";
-import PageColorPicker from "./page-color-picker";
-import PrintEstimates from "./print-estimates";
-import PrintPreview from "./print-preview";
+import { usePdfColorDetection } from "./use-pdf-color-detection";
 
+const PageColorPicker = dynamic(() => import("./page-color-picker"));
+const PrintEstimates = dynamic(() => import("./print-estimates"));
+const PrintPreview = dynamic(() => import("./print-preview"));
 const OrderConfirmation = dynamic(() => import("./order-confirmation"), {
   loading: () => <p className="shop-list-message" role="status">Preparing your order QR.</p>,
 });
 
 type PageRange = { start: number; end: number };
-type DocumentItem = { file: File; pageCount: number; pageRanges: PageRange[]; previewUrl: string; pageOrientations: (PrintOrientation | null)[] };
+type DocumentItem = { file: File; pageCount: number; pageRanges: PageRange[]; previewUrl: string; pageLayouts: PrintPageLayout[] };
 type PageOverrides = Record<string, Record<number, PrintColor>>;
+const printModes = ["automatic", ...printColors] as const;
+type PrintMode = typeof printModes[number];
 const acceptedFileTypes = ".pdf,application/pdf";
 
 function extensionOf(name: string) {
@@ -47,15 +49,12 @@ export default function OrderFlow() {
   const [previewDocument, setPreviewDocument] = useState<DocumentItem | null>(null);
   const [previewPage, setPreviewPage] = useState(1);
   const [error, setError] = useState("");
-  const [paper, setPaper] = useState("A4");
-  const [defaultColor, setDefaultColor] = useState<PrintColor>("black_white");
+  const [paperChoice, setPaperChoice] = useState<string | null>(null);
+  const [printMode, setPrintMode] = useState<PrintMode>("automatic");
   const [pageOverrides, setPageOverrides] = useState<PageOverrides>({});
   const [showPageColors, setShowPageColors] = useState(false);
-  const [scanNotice, setScanNotice] = useState("");
-  const [scanBusy, setScanBusy] = useState(false);
-  const scan = useRef<AbortController | null>(null);
   const [copies, setCopies] = useState(1);
-  const [orientation, setOrientation] = useState<PrintOrientation>("portrait");
+  const [orientationChoice, setOrientationChoice] = useState<PrintOrientation | null>(null);
   const [orderResult, setOrderResult] = useState<OrderResult | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isReading, setIsReading] = useState(false);
@@ -68,25 +67,46 @@ export default function OrderFlow() {
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const moveFocus = useRef(false);
   const selectedPageCount = files.reduce((sum, document) => sum + selectedPages(document.pageRanges), 0);
+  const automatic = printMode === "automatic";
+  const defaultColor = printMode === "automatic" ? "black_white" : printMode;
   const otherColor = oppositePrintColor(defaultColor);
   const otherLabel = printColorLabels[otherColor].toLowerCase();
-  const selectedPagesByFile = useMemo(() => step < 1 ? [] : files.map((item) => pageNumbers(item.pageRanges)), [files, step]);
-  const orientations = selectedPagesByFile.flatMap((pages, index) => pages.flatMap((page) => files[index].pageOrientations[page - 1] ?? []));
+  const settingsStarted = step > 0;
+  const selectedPagesByFile = useMemo(() => settingsStarted ? files.map((item) => pageNumbers(item.pageRanges)) : [], [files, settingsStarted]);
+  const { colors: detectedColors, checking: checkingColors, incomplete: incompleteColors } = usePdfColorDetection(
+    files, selectedPagesByFile, automatic && settingsStarted && !orderResult,
+  );
+  const pagePrintColors = useMemo(() => automatic ? Object.fromEntries(files.map(({ previewUrl }) => [
+    previewUrl, { ...detectedColors[previewUrl], ...pageOverrides[previewUrl] },
+  ])) : pageOverrides, [files, automatic, detectedColors, pageOverrides]);
+  const colorStatus = checkingColors || incompleteColors ? <p className="pdf-color-status" role="status">
+    {checkingColors ? "Checking page colors." : "Pages QPrint couldn’t check use black & white. You can change individual pages."}
+  </p> : null;
+  const layouts = useMemo(() => selectedPagesByFile.flatMap((pages, index) =>
+    pages.flatMap((page) => files[index].pageLayouts?.[page - 1] ?? [])), [files, selectedPagesByFile]);
+  const selectedPaperSizes = new Set(layouts.map(({ paper }) => paper));
+  const detectedPaper = selectedPaperSizes.size === 1 ? layouts[0].paper : null;
+  const paper = paperChoice ?? detectedPaper ?? "A4";
+  const orientations = layouts.flatMap(({ orientation }) => orientation ?? []);
+  const detectedOrientation = orientations.every((item) => item === orientations[0]) ? orientations[0] : undefined;
+  const orientation = orientationChoice ?? detectedOrientation ?? "portrait";
+  const paperNote = detectedPaper ? `PDF pages use ${detectedPaper}.`
+    : selectedPaperSizes.size > 1 ? "The selected pages use different sizes. Choose one paper size for this order."
+    : "Choose the paper size for the selected pages.";
   const alternative: PrintOrientation = orientation === "portrait" ? "landscape" : "portrait";
   const mismatch = orientations.filter((choice) => choice === alternative).length;
   const orientationNote = mismatch > 0 && <div className="print-orientation-note" role="status">
     <span>{mismatch === 1 ? "1 selected page uses" : `${mismatch} selected pages use`} {alternative}. The preview shows how {mismatch === 1 ? "it fits" : "they fit"} on {orientation} paper.</span>
-    {mismatch === orientations.length && <button className="flow-button" type="button" onClick={() => setOrientation(alternative)}>Use {alternative}</button>}
+    {mismatch === orientations.length && <button className="flow-button" type="button" onClick={() => setOrientationChoice(alternative)}>Use {alternative}</button>}
   </div>;
   const colorPlan = selectedPagesByFile.map((pages, index) =>
-    pages.filter((page) => (pageOverrides[files[index].previewUrl]?.[page] ?? defaultColor) === "colored"));
+    pages.filter((page) => (pagePrintColors[files[index].previewUrl]?.[page] ?? defaultColor) === "colored"));
   const colorCount = colorPlan.reduce((sum, pages) => sum + pages.length, 0);
   const counts = { black_white: selectedPageCount - colorCount, colored: colorCount };
   const orderColor: PrintColorMode = colorCount === 0 ? "black_white" : counts.black_white === 0 ? "colored" : "mixed";
   const validCopies = Number.isInteger(copies) && copies >= 1 && copies <= 999;
   const canMarkPreviewPage = step === 1 && previewDocument?.pageRanges.some(({ start, end }) => previewPage >= start && previewPage <= end);
-  const previewPageMarked = previewDocument && pageOverrides[previewDocument.previewUrl]?.[previewPage] === otherColor;
-  useEffect(() => () => scan.current?.abort(), []);
+  const previewPageMarked = previewDocument && pagePrintColors[previewDocument.previewUrl]?.[previewPage] === otherColor;
 
   useEffect(() => {
     const dialog = previewDialog.current;
@@ -110,10 +130,6 @@ export default function OrderFlow() {
   function goToStep(next: number) {
     setError("");
     if (next === step) return;
-    if (next < 1) {
-      stopColorScan();
-      setScanNotice("");
-    }
     dragDepth.current = 0;
     setIsDragging(false);
     moveFocus.current = true;
@@ -151,9 +167,9 @@ export default function OrderFlow() {
         const parsed = await PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: true });
         const pageCount = parsed.getPageCount();
         if (!pageCount) throw new Error("This PDF has no pages.");
+        const pageLayouts = await readPrintPageLayouts(parsed);
         const previewUrl = URL.createObjectURL(file);
-        accepted.push({ file, pageCount, pageRanges: [{ start: 1, end: pageCount }], previewUrl,
-          pageOrientations: parsed.getPages().map(printPageOrientation) });
+        accepted.push({ file, pageCount, pageRanges: [{ start: 1, end: pageCount }], previewUrl, pageLayouts });
         totalBytes += file.size;
       } catch {
         setError(`${file.name} could not be opened. It may be damaged or password-protected.`);
@@ -169,13 +185,12 @@ export default function OrderFlow() {
     setError("");
     if (step === 0 && files.length === 0) return setError("Upload at least one file to continue.");
     if (step === 0 && files.some((document) => !rangesAreValid(document))) return setError("Check each page range. Ranges must be ordered, non-overlapping, and within the file's page count.");
-    if (step === 0 && selectedPageCount > maxAutomaticPages) return setError(`Select up to ${maxAutomaticPages} pages per order.`);
     if (step === 1 && !validCopies) return setError("Copies must be a whole number between 1 and 999.");
     goToStep(next);
   }
 
   async function createOrder() {
-    if (isSubmitting || selectedPageCount < 1 || !validCopies) return;
+    if (isSubmitting || checkingColors || selectedPageCount < 1 || !validCopies) return;
     setError("");
     setIsSubmitting(true);
     void import("./order-confirmation").catch(() => undefined);
@@ -202,46 +217,8 @@ export default function OrderFlow() {
     }
   }
 
-  function stopColorScan() {
-    scan.current?.abort();
-    scan.current = null;
-    setScanBusy(false);
-  }
-
-  async function scanColorPages() {
-    stopColorScan();
-    const controller = new AbortController();
-    scan.current = controller;
-    setScanBusy(true);
-    setScanNotice("Checking selected pages for color…");
-    setError("");
-    try {
-      const suggestions: PageOverrides = {};
-      for (const [index, item] of files.entries()) {
-        const pages = selectedPagesByFile[index];
-        const colored = new Set(await detectPdfColor(item.file, pages, controller.signal));
-        const marked = defaultColor === "colored" ? pages.filter((page) => !colored.has(page)) : [...colored];
-        suggestions[item.previewUrl] = Object.fromEntries(marked.map((page) => [page, otherColor]));
-      }
-      if (controller.signal.aborted) return;
-      setPageOverrides((previous) => Object.fromEntries(files.map(({ previewUrl }) => [
-        previewUrl, { ...suggestions[previewUrl], ...previous[previewUrl] },
-      ])));
-      setScanNotice("Check the suggested page choices before continuing. Very small or faint colors can be missed.");
-    } catch {
-      if (!controller.signal.aborted) setScanNotice("Color detection couldn't finish. You can mark pages yourself or try again.");
-    } finally {
-      if (scan.current === controller) {
-        scan.current = null;
-        setScanBusy(false);
-      }
-    }
-  }
-
-  function changeDefaultColor(mode: PrintColor) {
-    stopColorScan();
-    setScanNotice("");
-    setDefaultColor(mode);
+  function changePrintMode(mode: PrintMode) {
+    setPrintMode(mode);
     setError("");
   }
 
@@ -250,7 +227,7 @@ export default function OrderFlow() {
     setPageOverrides((previous) => {
       const updatedFile = { ...previous[file.previewUrl] };
       for (const page of pages) {
-        if (mode) updatedFile[page] = mode;
+        if (mode || automatic) updatedFile[page] = mode ?? "black_white";
         else delete updatedFile[page];
       }
       return { ...previous, [file.previewUrl]: updatedFile };
@@ -262,12 +239,12 @@ export default function OrderFlow() {
     files.forEach((item) => URL.revokeObjectURL(item.previewUrl));
     setFiles([]);
     setPreviewDocument(null);
-    setPaper("A4");
-    setDefaultColor("black_white");
+    setPaperChoice(null);
+    setPrintMode("automatic");
     setPageOverrides({});
     setShowPageColors(false);
     setCopies(1);
-    setOrientation("portrait");
+    setOrientationChoice(null);
     setOrderResult(null);
     setError("");
   }
@@ -355,7 +332,7 @@ export default function OrderFlow() {
               <span className="upload-icon"><Upload size={22} aria-hidden="true" /></span>
               <strong aria-live="polite">{isReading ? "Checking your files…" : isDragging ? "Drop to upload" : "Drop files here"}</strong>
               <button className="flow-button" type="button" disabled={isReading} onClick={() => fileInput.current?.click()}>Browse files</button>
-              <small>Up to {maxOrderFiles} PDFs and {maxAutomaticPages} selected pages · {maxPdfFileMB} MB per PDF, {maxOrderUploadMB} MB total</small>
+              <small>Up to {maxOrderFiles} PDFs · {maxPdfFileMB} MB per PDF, {maxOrderUploadMB} MB total</small>
             </div>
             {files.length > 0 && <div className="uploaded-files">
               {files.map((item, index) => <div className="uploaded-file" key={`${item.file.name}-${item.file.size}`}>
@@ -397,7 +374,7 @@ export default function OrderFlow() {
                     {previewDocument.pageCount > 1 && <button type="button" disabled={previewPage >= previewDocument.pageCount} onClick={() => setPreviewPage((page) => Math.min(previewDocument.pageCount, page + 1))} aria-label="Next page"><ChevronRight size={20} aria-hidden="true" /></button>}
                   </div>
                   {step === 1 && <button type="button" className="flow-button preview-page-mark"
-                    disabled={scanBusy || !canMarkPreviewPage} aria-pressed={Boolean(previewPageMarked)}
+                    disabled={!canMarkPreviewPage} aria-pressed={Boolean(previewPageMarked)}
                     onClick={() => markPageColor(previewDocument, [previewPage], previewPageMarked ? null : otherColor)}>
                     {previewPageMarked && <Check size={17} aria-hidden="true" />}
                     {canMarkPreviewPage ? `Print this page in ${otherLabel}` : "Page excluded from order"}
@@ -419,27 +396,29 @@ export default function OrderFlow() {
             <div className="settings-grid">
               <div className="settings-group">
                 <label className="field-label" htmlFor="paper-size">Paper size</label>
-                <select id="paper-size" value={paper} onChange={(event) => setPaper(event.target.value)}>{printPaperSizes.map((item) => <option key={item} value={item}>{item}</option>)}</select>
+                <select id="paper-size" value={paper} onChange={(event) => setPaperChoice(event.target.value)} aria-describedby="pdf-paper-note">{printPaperSizes.map((item) => <option key={item} value={item}>{item}</option>)}</select>
               </div>
               <div className="settings-group">
                 <label className="field-label" htmlFor="orientation">Orientation</label>
-                <select id="orientation" value={orientation} onChange={(event) => setOrientation(event.target.value === "landscape" ? "landscape" : "portrait")}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select>
+                <select id="orientation" value={orientation} onChange={(event) => setOrientationChoice(event.target.value === "landscape" ? "landscape" : "portrait")}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select>
               </div>
               <div className="settings-group">
                 <label className="field-label" htmlFor="copies">Copies</label>
                 <input id="copies" type="number" min="1" max="999" step="1" value={copies || ""} onChange={(event) => setCopies(Number(event.target.value))} />
               </div>
             </div>
+            <p id="pdf-paper-note" className="pdf-paper-note">{paperNote}</p>
             {orientationNote}
             <fieldset className="settings-group color-choices">
-              <legend className="field-label">Default print mode</legend>
+              <legend className="field-label">Print mode</legend>
               <div className="choice-row">
-                {printColors.map((mode) => <button type="button" key={mode} className={`choice-chip ${defaultColor === mode ? "chosen" : ""}`}
-                  aria-pressed={defaultColor === mode} onClick={() => changeDefaultColor(mode)}>
-                  <strong>{printColorLabels[mode]}</strong>
+                {printModes.map((mode) => <button type="button" key={mode} className={`choice-chip ${printMode === mode ? "chosen" : ""}`}
+                  aria-pressed={printMode === mode} onClick={() => changePrintMode(mode)}>
+                  <strong>{mode === "automatic" ? "Automatic" : printColorLabels[mode]}</strong>
                 </button>)}
               </div>
             </fieldset>
+            {colorStatus}
             <section className="page-color-settings" aria-label="Color by page">
               <div className="page-color-tools">
                 <button className="flow-button page-color-toggle" type="button" aria-expanded={showPageColors}
@@ -448,18 +427,12 @@ export default function OrderFlow() {
                 </button>
               </div>
               <div className="page-color-options" id="page-color-options" hidden={!showPageColors}>
-                <p>Mark the pages you want in {otherLabel}. The default applies to pages you haven’t marked.</p>
-                <div className="page-color-tools">
-                  {scanBusy
-                    ? <button className="flow-button" type="button" onClick={() => { stopColorScan(); setScanNotice(""); }}>Cancel detection</button>
-                    : <button className="flow-button" type="button" onClick={() => void scanColorPages()}>Detect color pages</button>}
-                  {Object.values(pageOverrides).some((pages) => Object.keys(pages).length > 0) && <button className="flow-button"
-                    type="button" disabled={scanBusy} onClick={() => { setPageOverrides({}); setScanNotice(""); setError(""); }}>Use default for all pages</button>}
-                </div>
-                <p role="status">{scanNotice}</p>
+                <p>{automatic ? "Select the pages you want printed in color." : <>Mark the pages you want in {otherLabel}.</>}</p>
+                {Object.values(pageOverrides).some((pages) => Object.keys(pages).length > 0) && <button className="flow-button page-color-reset"
+                  type="button" onClick={() => { setPageOverrides({}); setError(""); }}>Use {automatic ? "detected colors" : "default settings"}</button>}
                 {showPageColors && files.map((item, index) => <PageColorPicker key={item.previewUrl}
                   name={item.file.name} pages={selectedPagesByFile[index]} defaultColor={defaultColor}
-                  overrides={pageOverrides[item.previewUrl]} initiallyOpen={files.length === 1} disabled={scanBusy}
+                  pageColors={pagePrintColors[item.previewUrl]} initiallyOpen={files.length === 1}
                   onChange={(pages, mode) => markPageColor(item, pages, mode)}
                   onPreview={() => previewFile(item, selectedPagesByFile[index][0])} />)}
               </div>
@@ -477,16 +450,17 @@ export default function OrderFlow() {
                   ? selectedPagesByFile[index].filter((page) => !colored.includes(page)) : colored;
                 return <div className="review-file" key={item.previewUrl}>
                   <span title={item.file.name}>{item.file.name}</span>
-                  <strong>{describePages(item)}{orderColor === "mixed" && <small className="review-color-pages">
+                  <strong>{describePages(item)}{!checkingColors && orderColor === "mixed" && <small className="review-color-pages">
                     {exceptions.length ? `${printColorLabels[otherColor]} pages ${formatPages(exceptions)}` : `All ${printColorLabels[defaultColor].toLowerCase()}`}
                   </small>}</strong>
                 </div>;
               })}
             </div>
             <div className="order-summary">
-              <div><strong>{paper} · {printColorLabels[orderColor]} · {orientation} · {copies} {copies === 1 ? "copy" : "copies"}</strong></div>
+              <div><strong>{paper}{!checkingColors && <> · {printColorLabels[orderColor]}</>} · {orientation} · {copies} {copies === 1 ? "copy" : "copies"}</strong></div>
             </div>
-            {validCopies && <PrintEstimates paper={paper} pages={counts} copies={copies} />}
+            {colorStatus}
+            {validCopies && !checkingColors && <PrintEstimates paper={paper} pages={counts} copies={copies} />}
             {orientationNote}
             <PrintPreview files={files} paper={paper} orientation={orientation} />
           </>}
@@ -502,10 +476,10 @@ export default function OrderFlow() {
           {error && <p className="inline-error" role="alert">{error}</p>}
           <div className="wizard-actions">
             {step > 0 && !orderResult && <button type="button" className="flow-button back-button" disabled={isSubmitting} onClick={() => goToStep(step - 1)}><ArrowLeft size={16} aria-hidden="true" /> Back</button>}
-            {step < 2 && <button type="button" className="continue-button" disabled={isReading || (step === 1 && scanBusy)} onClick={() => continueTo(step + 1)}>
+            {step < 2 && <button type="button" className="continue-button" disabled={isReading} onClick={() => continueTo(step + 1)}>
               {["Continue to settings", "Review order"][step]} <ArrowRight size={17} aria-hidden="true" />
             </button>}
-            {step === 2 && !orderResult && <button type="button" className="continue-button" disabled={isSubmitting || selectedPageCount < 1 || !validCopies} onClick={createOrder}>
+            {step === 2 && !orderResult && <button type="button" className="continue-button" disabled={isSubmitting || checkingColors || selectedPageCount < 1 || !validCopies} onClick={createOrder}>
               {isSubmitting ? "Preparing your QR" : "Get order QR"} <ArrowRight size={17} aria-hidden="true" />
             </button>}
             {orderResult && <button type="button" className="continue-button" onClick={startOver}>Start another order <ArrowRight size={17} aria-hidden="true" /></button>}
@@ -516,7 +490,7 @@ export default function OrderFlow() {
           <div className="sidebar-shop-card">
             <div className="sidebar-detail"><span>Pages selected</span><b>{selectedPageCount}</b></div>
             <div className="sidebar-detail"><span>Copies</span><b>{validCopies ? copies : "-"}</b></div>
-            {step > 0 && validCopies && printColors.filter((mode) => counts[mode] > 0).map((mode) => <div className="sidebar-detail" key={mode}>
+            {step > 0 && validCopies && !checkingColors && printColors.filter((mode) => counts[mode] > 0).map((mode) => <div className="sidebar-detail" key={mode}>
               <span>{printColorLabels[mode]} pages</span><b>{counts[mode] * copies}</b>
             </div>)}
           </div>

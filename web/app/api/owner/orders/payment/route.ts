@@ -6,10 +6,12 @@ import { paymongoMerchant } from "@/lib/paymongo";
 import { checkOrderBeforePayment } from "@/lib/print-preflight";
 import { blocksManualPayment, readPaymongoAttempt } from "@/lib/paymongo-orders";
 import { getOwnerSession } from "@/lib/session";
+import { assertShopAcceptingOrders, PrintQuoteError } from "@/lib/print-quote";
+import { isSameOrigin } from "@/lib/same-origin";
 
 export async function POST(request: Request) {
   const session = await getOwnerSession();
-  if (!session.userId || session.role !== "shop_owner") return NextResponse.json({ error: "Sign in as a shop owner." }, { status: 401 });
+  if (!session.userId || session.role !== "shop_owner" || !isSameOrigin(request)) return NextResponse.json({ error: "Sign in as a shop owner." }, { status: 403 });
 
   let body: Record<string, unknown>;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "Enter the payment update." }, { status: 400 }); }
@@ -18,6 +20,9 @@ export async function POST(request: Request) {
   const method = body.paymentMethod === "gcash" ? "gcash" : body.paymentMethod === "cash" ? "cash" : "";
   if (!Number.isSafeInteger(jobId) || jobId < 1 || !status || (status === "paid" && !method)) {
     return NextResponse.json({ error: "Choose a valid order, payment status, and payment method." }, { status: 400 });
+  }
+  if (status === "paid" && method === "cash" && body.cashReceived !== true) {
+    return NextResponse.json({ error: "Confirm the cash received before printing." }, { status: 400 });
   }
 
   let connection: Awaited<ReturnType<typeof db.getConnection>>;
@@ -29,14 +34,15 @@ export async function POST(request: Request) {
   try {
     await connection.beginTransaction();
     const [jobs] = await connection.query<(RowDataPacket & {
-      id: number; shop_id: number; status: string; total_price: string; expires_at: Date | null;
-    })[]>(`SELECT j.id, j.shop_id, j.status, j.total_price, j.expires_at
+      id: number; shop_id: number; status: string; total_price: string; expires_at: Date | null; manual_qr_payment?: object | null;
+    })[]>(`SELECT j.*
       FROM print_jobs j INNER JOIN shops s ON s.id = j.shop_id
       WHERE j.id = ? AND s.owner_id = ? LIMIT 1 FOR UPDATE`, [jobId, session.userId]);
     const job = jobs[0];
     if (!job) throw new Error("That order does not belong to your shop.");
     if (job.expires_at && new Date(job.expires_at).getTime() <= Date.now()) throw new Error("This print order has expired.");
     if (job.status !== "awaiting_payment") throw new Error("This print order is no longer awaiting payment.");
+    if (job.manual_qr_payment) throw new Error("This order has a GCash payment open. Check it in the counter scanner.");
     if (blocksManualPayment(await readPaymongoAttempt(connection, job.id))) {
       throw new Error("This order has a QR Ph payment open. Check it in the counter scanner.");
     }
@@ -56,6 +62,7 @@ export async function POST(request: Request) {
       await connection.execute(`INSERT INTO job_status_history (job_id, previous_status, new_status, changed_by, remarks)
         VALUES (?, ?, 'failed', ?, 'Payment was marked failed by the shop owner.')`, [job.id, job.status, session.userId]);
     } else {
+      await assertShopAcceptingOrders(connection, job.shop_id, true);
       await checkOrderBeforePayment(connection, job.id, job.shop_id);
       const now = await retainDocumentsForPrinting(connection, job.id);
       if (job.expires_at && job.expires_at <= now) throw new Error("This print order has expired.");
@@ -74,7 +81,7 @@ export async function POST(request: Request) {
   } catch (error) {
     await connection.rollback().catch((rollbackError: unknown) => console.error("Could not roll back order payment update", rollbackError));
     const message = error instanceof Error ? error.message : "Could not update payment status.";
-    if (message.startsWith("That order") || message.startsWith("This ") || message.startsWith("The payment")) return NextResponse.json({ error: message }, { status: 409 });
+    if (error instanceof PrintQuoteError || message.startsWith("That order") || message.startsWith("This ") || message.startsWith("The payment")) return NextResponse.json({ error: message }, { status: 409 });
     console.error("Could not update QPrint order payment", error);
     return NextResponse.json({ error: "Could not update payment status." }, { status: 500 });
   } finally {

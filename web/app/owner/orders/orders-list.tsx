@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { formatExpiryCountdown } from "@/lib/expiry-countdown";
+import ReprintPagesForm from "@/components/reprint-pages-form";
 
 type Order = {
   id: number; job_code: string; status: string;
@@ -51,7 +52,7 @@ export default function OrdersList({ initialOrders, manualGcash }: { initialOrde
       const response = await fetch("/api/owner/orders/payment", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jobId, status, paymentMethod }),
+        body: JSON.stringify({ jobId, status, paymentMethod, cashReceived: status === "paid" && paymentMethod === "cash" }),
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "Could not update payment status.");
@@ -126,6 +127,10 @@ export default function OrdersList({ initialOrders, manualGcash }: { initialOrde
                     {inQueue && <Link className="owner-secondary-link" href={`/owner/queue#print-order-${encodeURIComponent(order.job_code)}`}>View in queue</Link>}
                     {order.status === "ready_for_pickup" && <div className="payment-actions">
                       <button type="button" disabled={busyId !== null} onClick={() => void markCollected(order)}>Mark collected</button>
+                      {order.retainedFiles.length > 0 && <ReprintPagesForm jobId={order.id} disabled={busyId !== null} onChange={() => {
+                        setOrders((current) => current.map((item) => item.id === order.id ? { ...item, status: "queued" } : item));
+                        setNotice("Replacement pages sent to the print queue.");
+                      }} />}
                     </div>}
                   </td>
                 </tr>

@@ -2,13 +2,12 @@ import { useId, useState, type FormEvent } from "react";
 import { ChevronDown, FileSearch } from "lucide-react";
 import { oppositePrintColor, parseColorPages, printColorLabels, type PrintColor } from "@/lib/print-colors";
 
-export default function PageColorPicker({ name, pages, defaultColor, overrides, initiallyOpen, disabled, onChange, onPreview }: {
+export default function PageColorPicker({ name, pages, defaultColor, pageColors, initiallyOpen, onChange, onPreview }: {
   name: string;
   pages: number[];
   defaultColor: PrintColor;
-  overrides: Record<number, PrintColor> | undefined;
+  pageColors: Record<number, PrintColor> | undefined;
   initiallyOpen: boolean;
-  disabled: boolean;
   onChange: (pages: number[], color: PrintColor | null) => void;
   onPreview: () => void;
 }) {
@@ -17,7 +16,7 @@ export default function PageColorPicker({ name, pages, defaultColor, overrides, 
   const errorId = useId();
   const otherColor = oppositePrintColor(defaultColor);
   const otherLabel = printColorLabels[otherColor].toLowerCase();
-  const marked = pages.filter((page) => overrides?.[page] === otherColor).length;
+  const marked = pages.filter((page) => pageColors?.[page] === otherColor).length;
 
   function markPages(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -45,7 +44,7 @@ export default function PageColorPicker({ name, pages, defaultColor, overrides, 
         </button>
         <div className="page-color-grid" role="group" aria-label={`Mark ${otherLabel} pages in ${name}`}>
           {pages.map((page) => <label key={page} className="page-color-check">
-            <input type="checkbox" disabled={disabled} checked={overrides?.[page] === otherColor}
+            <input type="checkbox" checked={pageColors?.[page] === otherColor}
               onChange={(event) => onChange([page], event.target.checked ? otherColor : null)} />
             <span>Page {page}</span>
           </label>)}
@@ -54,11 +53,11 @@ export default function PageColorPicker({ name, pages, defaultColor, overrides, 
           <form className="page-color-range" onSubmit={markPages}>
             <label className="settings-group">
               <span className="field-label">Mark a range</span>
-              <input type="text" disabled={disabled} value={input} placeholder="e.g. 2, 5–8" maxLength={1400}
+              <input type="text" value={input} placeholder="e.g. 2, 5-8" maxLength={1400}
                 aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
                 onChange={(event) => { setInput(event.target.value); setError(""); }} />
             </label>
-            <button className="flow-button" type="submit" disabled={disabled || !input.trim()}>Mark pages</button>
+            <button className="flow-button" type="submit" disabled={!input.trim()}>Mark pages</button>
           </form>
           {error && <p id={errorId} className="inline-error" role="alert">{error}</p>}
         </>}

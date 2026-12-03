@@ -1,28 +1,36 @@
 import "server-only";
 import type { Pool, RowDataPacket } from "mysql2/promise";
-import { printColorLabels, printColors, type PrintColor, type PrintColorMode, type PrintRange } from "@/lib/print-colors";
-import { maxAutomaticPages } from "@/lib/print-pdf";
+import { printColorLabels, printColors, type PrintColor } from "@/lib/print-colors";
+import { readOrderPrintSettings } from "@/lib/order-print-settings";
+import { nextOpeningMessage, shopAvailability } from "@/lib/shop-hours";
+import { readShopHours } from "@/lib/shop-print-settings";
 
 export class PrintQuoteError extends Error {}
+export class QuoteChangedError extends PrintQuoteError {
+  constructor() { super("The order or price changed. Refresh the quote before taking payment."); }
+}
 
 export function printAmount(cents: number) {
   return (cents / 100).toFixed(2);
 }
 
+export async function assertShopAcceptingOrders(connection: Pick<Pool, "query">, shopId: number, lock = false) {
+  const [[shop]] = await connection.query<(RowDataPacket & { is_active: number })[]>(
+    `SELECT is_active FROM shops WHERE id = ?${lock ? " FOR UPDATE" : ""}`, [shopId],
+  );
+  const hours = shop?.is_active ? (await readShopHours(connection, [shopId])).get(shopId) : undefined;
+  const availability = shopAvailability(Boolean(shop?.is_active), hours ?? null);
+  if (!availability.open) throw new PrintQuoteError(availability.opensAt
+    ? `This shop is closed. ${nextOpeningMessage(availability.opensAt)}.`
+    : "This shop is closed to new orders. Use the same QR at another QPrint shop.");
+}
+
 export async function quotePrintOrder(connection: Pick<Pool, "query">, jobId: number, shopId: number, lock = false) {
   const lockRows = lock ? " FOR UPDATE" : "";
-  const [[shop]] = await connection.query<(RowDataPacket & { is_active: number })[]>(
-    `SELECT is_active FROM shops WHERE id = ?${lockRows}`, [shopId],
-  );
-  if (!shop?.is_active) throw new PrintQuoteError("This shop is closed to new orders. The same QR can be used at another QPrint shop.");
-
-  const [[settings]] = await connection.query<(RowDataPacket & {
-    paper_size: string; color_mode: PrintColorMode; copies: number; orientation: string;
-  })[]>("SELECT paper_size, color_mode, copies, orientation FROM print_settings WHERE job_id = ?", [jobId]);
-  if (!settings) throw new PrintQuoteError("This order is missing its print settings. Ask the customer to start another order.");
-  const [documents] = await connection.query<(RowDataPacket & {
-    page_count: number; deleted_at: Date | null; expires_at: Date | null; page_ranges: PrintRange[] | string | null;
-  })[]>("SELECT page_count, deleted_at, expires_at, page_ranges FROM documents WHERE job_id = ?", [jobId]);
+  await assertShopAcceptingOrders(connection, shopId, lock);
+  const order = await readOrderPrintSettings(connection, jobId);
+  if (!order) throw new PrintQuoteError("This order is missing its print settings or files. Ask the customer to start another order.");
+  const { settings, documents, revision } = order;
   const now = new Date();
   if (!documents.length || documents.some((document) => document.deleted_at || (document.expires_at && document.expires_at <= now))) {
     throw new PrintQuoteError("This order’s files have expired or are unavailable. Ask the customer to upload them again.");
@@ -30,7 +38,7 @@ export async function quotePrintOrder(connection: Pick<Pool, "query">, jobId: nu
 
   const pages = { black_white: 0, colored: 0 };
   for (const document of documents) {
-    const ranges: PrintRange[] | null = typeof document.page_ranges === "string" ? JSON.parse(document.page_ranges) : document.page_ranges;
+    const ranges = document.page_ranges;
     if (!Array.isArray(ranges) || !ranges.length) throw new PrintQuoteError("This order is missing its selected pages.");
     let lastPage = 0;
     for (const range of ranges) {
@@ -43,7 +51,6 @@ export async function quotePrintOrder(connection: Pick<Pool, "query">, jobId: nu
       lastPage = range.end;
     }
   }
-  if (pages.black_white + pages.colored > maxAutomaticPages) throw new PrintQuoteError("This order exceeds the page limit.");
 
   const [prices] = await connection.query<(RowDataPacket & {
     service_id: number; service_name: string; price_id: number; color_mode: PrintColor; price: string;
@@ -65,5 +72,5 @@ export async function quotePrintOrder(connection: Pick<Pool, "query">, jobId: nu
   if (!Number.isSafeInteger(totalCents) || totalCents < 1 || totalCents > 9_999_999_999) {
     throw new PrintQuoteError("The order amount is outside the supported range.");
   }
-  return { items, totalCents, settings };
+  return { items, totalCents, settings, revision };
 }

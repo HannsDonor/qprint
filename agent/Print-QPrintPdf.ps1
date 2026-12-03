@@ -1,7 +1,8 @@
 if (-not ('QPrint.PdfPrinter' -as [type])) {
     $printingReferences = if ($PSVersionTable.PSEdition -eq 'Desktop') { @('System.dll', 'System.Drawing.dll') } else {
         @((Join-Path $PSHOME 'ref\System.Runtime.dll'), [System.Drawing.Printing.PrintDocument].Assembly.Location,
-            (Join-Path $PSHOME 'ref\System.Drawing.Primitives.dll'), (Join-Path $PSHOME 'ref\System.ComponentModel.Primitives.dll'))
+            (Join-Path $PSHOME 'ref\System.Drawing.Primitives.dll'), (Join-Path $PSHOME 'ref\System.ComponentModel.Primitives.dll'),
+            (Join-Path $PSHOME 'ref\System.Collections.dll'))
         foreach ($library in 'System.Private.Windows.GdiPlus.dll', 'System.Private.Windows.Core.dll') {
             $assembly = Join-Path $PSHOME $library
             if (Test-Path -LiteralPath $assembly) { $assembly }
@@ -69,7 +70,7 @@ namespace QPrint {
             using (PrintDocument document = Create(printer, paper, color, orientation)) { }
         }
 
-        public static void Send(string printer, string name, string paper, string color, string orientation, int copies, string[] pages, string[] pageColors) {
+        public static void Send(string printer, string name, string paper, string color, string orientation, int copies, string[] pages, string[] pageColors, Action onProgress) {
             if (pages.Length == 0 || copies < 1 || copies > 999) throw new ArgumentException("Invalid print pages or copies.");
             if (color == "mixed" && (pageColors == null || pageColors.Length != pages.Length ||
                 Array.Exists(pageColors, value => value != "colored" && value != "black_white"))) {
@@ -102,6 +103,7 @@ namespace QPrint {
                     }
                     next++;
                     args.HasMorePages = next < pages.Length * copies;
+                    if (args.HasMorePages && onProgress != null) onProgress();
                 };
                 document.Print();
                 if (next != pages.Length * copies) throw new IOException("Windows ended the job before all pages were sent.");
@@ -112,12 +114,26 @@ namespace QPrint {
 '@
 }
 
-function ConvertFrom-QPrintPdf([string]$Renderer, [string]$Pdf, [string]$Directory) {
-    $options = @('-png', '-cropbox', '-scale-to', '1800', $Pdf, (Join-Path $Directory 'page'))
-    # The PDF and output paths are local files created by this process.
-    & $Renderer @options | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'The PDF renderer could not prepare these pages.' }
+function ConvertFrom-QPrintPdf([string]$Renderer, [string]$Pdf, [string]$Directory, [scriptblock]$OnProgress) {
+    $prefix = Join-Path $Directory 'page'
+    $options = @('-png', '-cropbox', '-scale-to', '1800', ('"' + $Pdf + '"'), ('"' + $prefix + '"'))
+    $process = Start-Process -FilePath $Renderer -ArgumentList $options -WindowStyle Hidden -PassThru
+    try {
+        $previousCount = 0
+        while (-not $process.WaitForExit(5000)) {
+            $count = @(Get-ChildItem -LiteralPath $Directory -File -Filter 'page-*.png').Count
+            if ($OnProgress -and $count -gt $previousCount) { & $OnProgress }
+            $previousCount = $count
+        }
+        if ($process.ExitCode -ne 0) { throw 'The PDF renderer could not prepare these pages.' }
+    } finally {
+        if (-not $process.HasExited) {
+            $process.Kill()
+            [void]$process.WaitForExit(5000)
+        }
+        $process.Dispose()
+    }
     $pages = @(Get-ChildItem -LiteralPath $Directory -Filter 'page-*.png' | Sort-Object { [int]($_.BaseName -replace '^page-', '') })
-    if ($pages.Count -eq 0 -or $pages.Count -gt 200) { throw 'The PDF renderer returned an invalid page count.' }
+    if ($pages.Count -eq 0) { throw 'The PDF renderer returned an invalid page count.' }
     return $pages.FullName
 }

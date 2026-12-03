@@ -1,4 +1,4 @@
-function ConvertFrom-QPrintWindowsPdf([string]$Pdf, [string]$Directory) {
+function ConvertFrom-QPrintWindowsPdf([string]$Pdf, [string]$Directory, [scriptblock]$OnProgress) {
     if ($PSVersionTable.PSEdition -ne 'Desktop') {
         throw 'Start the reader with Windows PowerShell to use the built-in PDF renderer.'
     }
@@ -19,7 +19,7 @@ function ConvertFrom-QPrintWindowsPdf([string]$Pdf, [string]$Directory) {
     try {
         $source = [IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($inputFile)
         $pdfDocument = $loadTask.Invoke($null, @($pdfType::LoadFromStreamAsync($source))).GetAwaiter().GetResult()
-        if ($pdfDocument.PageCount -lt 1 -or $pdfDocument.PageCount -gt 200) {
+        if ($pdfDocument.PageCount -lt 1) {
             throw 'The PDF has an invalid page count.'
         }
 
@@ -41,6 +41,7 @@ function ConvertFrom-QPrintWindowsPdf([string]$Pdf, [string]$Directory) {
                     $outputFile.Dispose()
                 }
                 $pagePath
+                if ($OnProgress) { & $OnProgress }
             } finally {
                 $page.Dispose()
             }

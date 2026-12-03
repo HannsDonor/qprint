@@ -4,10 +4,16 @@ import { fileURLToPath } from "node:url";
 
 const procfile = process.argv[2] ?? "C:\\laragon\\usr\\Procfile";
 const web = process.argv[3] ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const launch = `call ${path.win32.join(web, "scripts", "Start-QPrintSite.cmd")} >NUL 2>&1`;
-const previousLauncher = "scripts\\Start-QPrintSite.cmd";
-const entry = `QPrint: autorun "${launch}" PWD=${web}`;
+const launch = `wscript.exe //B ${path.win32.join(web, "scripts", "Open-QPrint.vbs")} --background`;
+const previousLauncher = path.win32.join(web, "scripts", "Start-QPrintSite.cmd").toLowerCase();
+const entry = `QPrint: autorun ${launch} PWD=${web}`;
 const previousCommand = /^"?[^"\r\n]*node\.exe node_modules\\next\\dist\\bin\\next dev --hostname 127\.0\.0\.1 --port 3000"?$/i;
+
+function isPreviousCommand(command = "") {
+    const normalized = command.replace(/^"|"$/g, "").toLowerCase();
+    return normalized === "scripts\\start-qprintsite.cmd" || normalized === previousLauncher
+        || normalized === `call ${previousLauncher} >nul 2>&1` || previousCommand.test(command);
+}
 
 function readCachedLauncher(file) {
     try {
@@ -27,8 +33,7 @@ function configure() {
     const [existing] = entries;
     if (existing && existing[0] !== entry) {
         const [, command, directory] = existing[0].match(/^\s*QPrint\s*:\s*autorun\s+(.+)\s+PWD="?([^"]+)"?\s*$/i) ?? [];
-        const knownCommand = command === `"${previousLauncher}"` || previousCommand.test(command ?? "");
-        if (!knownCommand || directory?.toLowerCase() !== web.toLowerCase()) {
+        if (!isPreviousCommand(command) || directory?.toLowerCase() !== web.toLowerCase()) {
             throw new Error("Laragon already has a different startup command named QPrint.");
         }
     }
@@ -36,7 +41,7 @@ function configure() {
     const cachedLauncher = path.join(path.dirname(procfile), "proc", "auto.QPrint.cmd");
     const [autoRun, workingFolder, command, ...otherLines] = readCachedLauncher(cachedLauncher).trim().split(/\r?\n/);
     const cachedOldCommand = autoRun === ":: AutoRun" && workingFolder?.replaceAll('"', "").toLowerCase() === `:: PWD=${web}`.toLowerCase()
-        && previousCommand.test(command ?? "") && otherLines.length === 0;
+        && isPreviousCommand(command) && otherLines.length === 0;
     if (existing?.[0] !== entry) {
         const newline = original.includes("\r\n") ? "\r\n" : "\n";
         const updated = existing

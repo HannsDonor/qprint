@@ -28,7 +28,7 @@ export type QueueJob = {
   files: QueueFile[];
   settings: { paper: string; color: string; copies: number; orientation: string } | null;
   print: WindowsJob | null;
-  dispatch?: { state: DispatchState; error: string | null; held?: boolean };
+  dispatch?: { state: DispatchState; error: string | null; held?: boolean; reprintPages?: number[] | null };
   manualLinked?: boolean;
   outputCheck?: boolean;
 };

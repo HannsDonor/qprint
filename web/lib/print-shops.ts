@@ -5,6 +5,8 @@ import { db } from "@/lib/db";
 import { printPaperSizes } from "@/lib/print-pdf";
 import { currentPrinterMonitor, type PrinterMonitorRow } from "@/lib/printer-monitor";
 import type { PrinterCapabilities } from "@/lib/print-queue";
+import { readShopHours } from "@/lib/shop-print-settings";
+import { shopAvailability } from "@/lib/shop-hours";
 
 type PrintPrice = {
   serviceId: number;
@@ -23,6 +25,7 @@ export type PrintShop = {
   contactNumber: string | null;
   paperSizes: string[];
   prices: PrintPrice[];
+  availability: ReturnType<typeof shopAvailability>;
   live?: { orders: number; printer: PrinterCapabilities | null; available: boolean };
   services: {
     id: number;
@@ -36,18 +39,19 @@ export type PrintShop = {
 
 export async function listPrintShops(includeLive = false): Promise<PrintShop[]> {
   const [rows] = await db.query<(RowDataPacket & {
-    shop_id: number; shop_name: string; description: string | null; address: string; contact_number: string | null;
+    shop_id: number; shop_name: string; description: string | null; address: string; contact_number: string | null; is_active: number;
     service_id: number; service_name: string; price_id: number; color_mode: PrintPrice["colorMode"]; paper_size: string | null; price: string;
-  })[]>(`SELECT s.id AS shop_id, s.shop_name, s.description, s.address, s.contact_number,
+  })[]>(`SELECT s.id AS shop_id, s.shop_name, s.description, s.address, s.contact_number, s.is_active,
       ss.id AS service_id, ss.service_name, sp.id AS price_id, sp.color_mode, sp.paper_size, sp.price
     FROM shops s
     JOIN shop_services ss ON ss.shop_id = s.id
     JOIN shop_service_prices sp ON sp.service_id = ss.id
-    WHERE s.is_active = 1 AND ss.is_available = 1 AND ss.is_archived = 0
+    WHERE ss.is_available = 1 AND ss.is_archived = 0
       AND ss.category = 'printing' AND ss.service_name = 'Document Printing' AND ss.pricing_type = 'per_page'
       AND sp.color_mode IN ('black_white', 'colored') AND sp.is_available = 1 AND sp.price > 0 AND COALESCE(sp.duplex, 0) = 0
     ORDER BY s.shop_name, s.id, sp.id`);
 
+  const schedules = await readShopHours(db, [...new Set(rows.map((row) => row.shop_id))]);
   const shops = new Map<number, PrintShop>();
   for (const row of rows) {
     let shop = shops.get(row.shop_id);
@@ -55,6 +59,7 @@ export async function listPrintShops(includeLive = false): Promise<PrintShop[]> 
       shop = {
         id: row.shop_id, name: row.shop_name, description: row.description, address: row.address,
         contactNumber: row.contact_number, paperSizes: printPaperSizes, prices: [],
+        availability: shopAvailability(Boolean(row.is_active), schedules.get(row.shop_id) ?? null),
         services: [{
           id: row.service_id, name: "Document Printing", category: "printing",
           description: "Basic document printing.", pricingType: "per_page", options: [],
@@ -69,7 +74,7 @@ export async function listPrintShops(includeLive = false): Promise<PrintShop[]> 
     });
     shop.services[0].options.push({ optionName: row.color_mode, colorMode: row.color_mode, price });
   }
-  const result = [...shops.values()];
+  const result = [...shops.values()].sort((a, b) => Number(b.availability.open) - Number(a.availability.open));
   if (!includeLive || !result.length) return result;
 
   const ids = result.map(({ id }) => id);

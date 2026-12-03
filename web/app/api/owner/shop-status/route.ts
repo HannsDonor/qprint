@@ -2,10 +2,11 @@ import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2";
 import { db } from "@/lib/db";
 import { getOwnerSession } from "@/lib/session";
+import { isSameOrigin } from "@/lib/same-origin";
 
 export async function POST(request: Request) {
   const session = await getOwnerSession();
-  if (!session.userId || session.role !== "shop_owner") return NextResponse.json({ error: "Sign in as a shop owner." }, { status: 401 });
+  if (!session.userId || session.role !== "shop_owner" || !isSameOrigin(request)) return NextResponse.json({ error: "Sign in as a shop owner." }, { status: 403 });
 
   let body: Record<string, unknown>;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "Enter a valid shop status." }, { status: 400 }); }

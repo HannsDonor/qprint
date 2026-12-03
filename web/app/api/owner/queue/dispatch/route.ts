@@ -3,6 +3,7 @@ import type { RowDataPacket } from "mysql2";
 import { findOwnerShop } from "@/lib/owner-data";
 import { awaitingSpoolerUpdate, blocksAutoPrint, busyDispatchStates, effectivePrintState, newAttemptId, nextPaidBatch, nextPaidPrint, printDocuments, printerCanAccept, printTransaction, readPrintAutomation, type DispatchRow } from "@/lib/print-dispatch";
 import { paperChangeNeeded } from "@/lib/print-batch";
+import { pageRangeTextLimit, parseColorPages, type PrintRange } from "@/lib/print-colors";
 import { printPaperSizes } from "@/lib/print-pdf";
 import { getPrinterMonitor } from "@/lib/printer-monitor";
 import { printerTestStatus, readPrinterTest } from "@/lib/printer-test";
@@ -15,6 +16,10 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   const jobId = body?.jobId;
   const command = body?.command;
+  const partial = command === "retry" && body.reprintPages !== undefined;
+  if (partial && (body.checkedOutput !== true || typeof body.reprintPages !== "string" || !body.reprintPages.trim())) {
+    return NextResponse.json({ error: "Check the printout and enter the pages to reprint." }, { status: 400 });
+  }
   if (command === "auto" && (session.role !== "shop_owner" || typeof body.enabled !== "boolean")) {
     return NextResponse.json({ error: "Only the shop owner can change auto-print." }, { status: 403 });
   }
@@ -86,8 +91,19 @@ export async function POST(request: Request) {
         return NextResponse.json({ ok: true });
       }
       if (!printerCanAccept(printer)) return reject("Connect the print-enabled reader and wait until the Windows queue is clear.");
-      if (current && busyDispatchStates.includes(effectivePrintState(current))) return NextResponse.json({ ok: true });
+      if (current && busyDispatchStates.includes(effectivePrintState(current))) {
+        return partial ? reject("This order already has a print request.") : NextResponse.json({ ok: true });
+      }
       if (dispatches.some((row) => busyDispatchStates.includes(effectivePrintState(row)))) return reject("Another job is being sent to the printer.");
+      if (command === "retry" && awaitingSpoolerUpdate(dispatches, lastSeen)) return reject("Wait for Windows to report on the last print attempt.");
+
+      const [[job]] = await connection.query<(RowDataPacket & { id: number; color_mode: string; status: string; linked: number })[]>(`SELECT j.id, p.color_mode, j.status,
+        EXISTS (SELECT 1 FROM shop_printer_job_links WHERE job_id = j.id) AS linked
+        FROM print_jobs j JOIN print_settings p ON p.job_id = j.id
+        WHERE j.id = ? AND j.shop_id = ? AND j.paid_at IS NOT NULL AND j.status IN ('queued','printing','ready_for_pickup')
+        FOR UPDATE`, [jobId, shop.shopId]);
+      const fromPickup = partial && job?.status === "ready_for_pickup";
+      if (!job || (!partial && (job.status === "ready_for_pickup" || job.linked))) return reject("This order is no longer in the paid queue.");
 
       let remainingBatch: number[] | null = null;
       if (command === "next") {
@@ -98,20 +114,27 @@ export async function POST(request: Request) {
         if (next?.id !== jobId) return reject("The queue changed. Check the next order and try again.");
         if (batch && paperChangeNeeded(automation?.loadedPaper, next.paper)) return reject("Load the correct paper and confirm it first.");
         if (batch) remainingBatch = batch.slice(1).map((entry) => entry.id);
-      } else {
+      } else if (!fromPickup && !(partial && job.linked && job.status === "printing")) {
         const state = current && effectivePrintState(current);
         if (state !== "failed" && (body.checkedOutput !== true || (state !== "review" && state !== "submitted"))) {
           return reject("Check Windows and the printed output before requesting a retry.");
         }
       }
 
-      const [jobs] = await connection.query<(RowDataPacket & { id: number; color_mode: string })[]>(`SELECT j.id, p.color_mode
-        FROM print_jobs j JOIN print_settings p ON p.job_id = j.id
-        WHERE j.id = ? AND j.shop_id = ? AND j.paid_at IS NOT NULL AND j.status IN ('queued','printing')
-          AND NOT EXISTS (SELECT 1 FROM shop_printer_job_links WHERE job_id = j.id) FOR UPDATE`, [jobId, shop.shopId]);
-      if (!jobs.length) return reject("This order is no longer in the paid queue.");
-      if (jobs[0].color_mode === "mixed" && !printer?.mixedColor) return reject("Restart the updated Windows reader to print this mixed-color order.");
-      try { await printDocuments(jobId, connection); } catch (failure) {
+      if (job.color_mode === "mixed" && !printer?.mixedColor) return reject("Restart the updated Windows reader to print this mixed-color order.");
+      let reprintPages = current?.reprint_pages ?? null;
+      try {
+        const files = await printDocuments(jobId, connection);
+        if (partial) {
+          const totalPages = files.reduce((total, file) => {
+            const ranges: PrintRange[] | null = typeof file.page_ranges === "string" ? JSON.parse(file.page_ranges) : file.page_ranges;
+            return total + (ranges ?? []).reduce((count, { start, end }) => count + end - start + 1, 0);
+          }, 0);
+          if (!Number.isSafeInteger(totalPages) || totalPages < 1) return reject("Page numbers are unavailable for this order.");
+          if (body.reprintPages.length > pageRangeTextLimit(totalPages)) return reject("Use a shorter list of page ranges.");
+          reprintPages = parseColorPages(body.reprintPages, Array.from({ length: totalPages }, (_, index) => index + 1));
+        }
+      } catch (failure) {
         return reject(failure instanceof Error ? failure.message : "The print files are unavailable.");
       }
       const attemptId = newAttemptId();
@@ -119,6 +142,15 @@ export async function POST(request: Request) {
       await connection.execute(`INSERT INTO shop_print_dispatches (job_id, shop_id, attempt_id, state, updated_ms)
         VALUES (?, ?, ?, 'requested', ?) ON DUPLICATE KEY UPDATE attempt_id = ?, lease = NULL, state = 'requested', updated_ms = ?, error = NULL`,
         [jobId, shop.shopId, attemptId, now, attemptId, now]);
+      if (reprintPages) {
+        await connection.execute("UPDATE shop_print_dispatches SET reprint_pages = ? WHERE job_id = ?", [JSON.stringify(reprintPages), jobId]);
+      }
+      if (partial && job.linked) await connection.execute("DELETE FROM shop_printer_job_links WHERE job_id = ? AND shop_id = ?", [jobId, shop.shopId]);
+      if (fromPickup) {
+        await connection.execute("UPDATE print_jobs SET status = 'queued' WHERE id = ?", [jobId]);
+        await connection.execute(`INSERT INTO job_status_history (job_id, previous_status, new_status, changed_by, remarks)
+          VALUES (?, 'ready_for_pickup', 'queued', ?, 'Staff requested replacement pages for the paid order.')`, [jobId, session.userId]);
+      }
       if (current?.held_ms) await connection.execute("UPDATE shop_print_dispatches SET held_ms = NULL WHERE job_id = ? AND shop_id = ?", [jobId, shop.shopId]);
       if (remainingBatch) {
         await connection.execute("UPDATE shop_print_automation SET batch_job_ids = ? WHERE shop_id = ?",

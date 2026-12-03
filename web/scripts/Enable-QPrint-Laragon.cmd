@@ -12,5 +12,5 @@ if errorlevel 1 (
 ) else (
     start "" "http://127.0.0.1:3000/"
 )
-pause
+if not "%qprintResult%"=="0" pause
 exit /b %qprintResult%

@@ -2,6 +2,9 @@ import "server-only";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Pool, RowDataPacket } from "mysql2/promise";
 import { trackingLifetimeMs } from "@/lib/order-retention";
+import type { PaymentQuote } from "@/lib/queue-payment";
+
+export type ManualQrPayment = { shopId: number; totalCents: number; quote: PaymentQuote | null };
 
 type PickupOrder = RowDataPacket & {
   id: number;
@@ -13,6 +16,7 @@ type PickupOrder = RowDataPacket & {
   expires_at: Date | null;
   paid_at: Date | null;
   created_at: Date;
+  manual_qr_payment?: ManualQrPayment | null;
 };
 
 export function readPickupDetails(input: unknown) {
@@ -53,7 +57,7 @@ export async function findOrderByPickup(
   pickup: NonNullable<ReturnType<typeof readPickupDetails>>,
   lock = false,
 ) {
-  const [orders] = await connection.query<PickupOrder[]>(`SELECT id, job_code, qr_token_hash, status, shop_id, total_price, expires_at, paid_at, created_at
+  const [orders] = await connection.query<PickupOrder[]>(`SELECT *
     FROM print_jobs WHERE job_code = ? LIMIT 1${lock ? " FOR UPDATE" : ""}`, [pickup.jobCode]);
   const order = orders[0];
   return order && matchesToken(pickup.qrToken, order.qr_token_hash) ? order : null;

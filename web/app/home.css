@@ -150,22 +150,67 @@
 }
 
 .home-shop-results {
-  max-height: 290px;
+  display: grid;
+  gap: 10px;
+  max-height: 340px;
   overflow-y: auto;
-  margin: 12px 0 0;
-  padding: 3px;
+  margin: 16px 0 0;
+  padding: 0;
+  border-radius: 10px;
   list-style: none;
+  scrollbar-width: thin;
+}
+
+.home-shop-results:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
 }
 
 .home-shop-result {
   display: grid;
-  gap: 2px;
-  padding: 12px 9px;
+  gap: 12px;
+  padding: 14px 15px;
+  border: 1px solid #cdded3;
+  border-radius: 10px;
+  background: var(--qp-surface);
   overflow-wrap: anywhere;
 }
 
-.home-shop-result strong { font-size: 18px; }
-.home-shop-result span { color: var(--qp-muted); font-size: 16px; }
+.home-shop-details h3 {
+  margin: 0;
+  color: var(--green-dark);
+  font-size: 18px;
+  font-weight: 680;
+  line-height: 1.25;
+}
+
+.home-shop-details p {
+  margin: 3px 0 0;
+  color: var(--qp-muted);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.home-shop-details .home-shop-hours { font-weight: 600; }
+
+.home-shop-rates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr));
+  gap: 8px 16px;
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid #dce8df;
+}
+
+.home-shop-rates dt, .home-shop-rates dd {
+  margin: 0;
+  color: var(--qp-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.home-shop-rates dd strong { color: var(--ink); font-size: 16px; }
+
 .home-shop-message { margin: 15px 0 0; color: var(--qp-muted); }
 .home-shop-message p { margin: 0; }
 

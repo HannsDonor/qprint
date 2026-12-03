@@ -15,7 +15,7 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000). Start a customer order at [http://localhost:3000/order](http://localhost:3000/order).
 
-Run [Enable-QPrint-Laragon.cmd](scripts/Enable-QPrint-Laragon.cmd) once to open the QPrint website and set it to start quietly when Laragon opens. Start MySQL in Laragon to use the shop database. Developer startup logs are in `storage/setup/qprint-startup.log`.
+In Laragon, start MySQL. Run [Enable-QPrint-Laragon.cmd](scripts/Enable-QPrint-Laragon.cmd) once to set up quiet startup when Laragon opens. To start the site and open it directly, double-click [Open-QPrint.vbs](scripts/Open-QPrint.vbs). It opens the browser once QPrint is listening at [http://127.0.0.1:3000](http://127.0.0.1:3000). Startup logs are in `storage/setup/qprint-startup.log`.
 
 Apply [migration 006](migrations/006_portable_orders.sql) to an existing database before deploying this version. It allows a new order to wait for payment without a shop assignment.
 
@@ -73,7 +73,7 @@ Apply [migration 007](migrations/007_counter_printer_automation.sql) after migra
 
 The owner dashboard shows the day's cash and QR payments, plus the orders waiting to print or ready for pickup. The payment totals use Philippine time.
 
-An order can include up to 20 unprotected PDFs and 200 selected pages before copies. Uploads are limited to 20 MB per PDF and 50 MB total. Customers choose a default print mode and use **Change color by page** to mark individual pages or ranges for the other mode. **Detect color pages** can suggest choices in the browser. The counter calculates charges for black & white and color when the customer shows the QR. The reader keeps the PDF page order and repeats the same settings for each copy. The confirmation links to the customer's private live status page. Use **Open counter display** to show order codes and statuses on a shop screen.
+An order can include up to 20 unprotected PDFs, with a 20 MB limit per PDF and 50 MB total. Restart the Windows reader once after updating QPrint to print orders longer than 200 pages. **Automatic** checks the selected pages for color in the customer's browser. Customers can choose **Black & white** or **Color** as the default or use **Change color by page** to adjust individual pages and ranges. The counter calculates charges for black & white and color when the customer shows the QR. The reader keeps the PDF page order and repeats the same settings for each copy. The confirmation links to the customer's private live status page. Use **Open counter display** to show order codes and statuses on a shop screen.
 
 ## Order deadlines and pickup
 
@@ -84,6 +84,12 @@ Run [Apply-QPrintQueueMigration.cmd](scripts/Apply-QPrintQueueMigration.cmd) to 
 The shop loses PDF download access after collection. From the private tracking link, **Print again** creates a new unpaid QR with the same settings while the original upload is still available. The new order pays separately, uses the same stored PDFs, and inherits their existing deletion deadline. Once the files expire, the customer needs to upload their own copies.
 
 During order review, **Preview on paper** fits the selected pages onto the chosen paper size and orientation. **Find a shop for this order** compares open shops, reported printer support, estimated prices, and current queue counts. The same QR works at any participating shop.
+
+Run [Apply-QPrintQueueMigration.cmd](scripts/Apply-QPrintQueueMigration.cmd) to apply [migration 012](migrations/012_order_edits_and_shop_settings.sql). Customers can use **Edit order** on their tracking page before payment and keep the same QR. After an edit, refresh any open counter quote before accepting payment. Staff confirm the amount received in cash before the order can print.
+
+Owners set **Shop hours** and **Print presets** in **Services & pricing**. A preset saves paper size, orientation, and color for a PDF print job. Staff choose and apply it before payment. **Orders paused** overrides the schedule for new payments. The paid orders can still print and be collected.
+
+Use **Reprint pages** after checking a paid order's printout. Count pages across the selected pages of all files in one copy. QPrint sends one copy of those pages and keeps the original payment and file deadlines.
 
 ## Optional Google Drive copies
 

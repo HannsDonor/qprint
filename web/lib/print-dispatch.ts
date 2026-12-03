@@ -6,14 +6,15 @@ import { PDFDocument } from "pdf-lib";
 import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
 import { db } from "@/lib/db";
 import { planPrintBatch, printBatchLookahead } from "@/lib/print-batch";
-import { printColors, type PrintColor } from "@/lib/print-colors";
-import { appendPrintPages, maxAutomaticPages, maxAutomaticPdfBytes, type PrintRange } from "@/lib/print-pdf";
+import { pageNumbers, printColors, type PrintColor } from "@/lib/print-colors";
+import { appendPrintPages, maxAutomaticPdfBytes, type PrintRange } from "@/lib/print-pdf";
 import type { DispatchState, PrinterView } from "@/lib/print-queue";
 
 export type DispatchRow = RowDataPacket & {
   job_id: number; attempt_id: string; lease: string | null; state: DispatchState; updated_ms: number; error: string | null;
   held_ms?: number | null;
   reader_run_id?: string | null;
+  reprint_pages?: number[] | null;
 };
 
 const printAttemptTimeoutMs = 180_000;
@@ -117,7 +118,7 @@ export async function printTransaction<T>(run: (connection: PoolConnection) => P
 
 export async function printDocuments(jobId: number, connection: Pick<Pool, "query"> = db) {
   const [files] = await connection.query<(RowDataPacket & { file_path: string; original_filename: string; deleted_at: Date | null;
-    expires_at: Date | null; page_ranges: PrintRange[] | string | null })[]>(`SELECT original_filename, file_path, deleted_at, expires_at, page_ranges
+    expires_at: Date | null; page_count: number; page_ranges: PrintRange[] | string | null })[]>(`SELECT original_filename, file_path, deleted_at, expires_at, page_count, page_ranges
     FROM documents WHERE job_id = ? ORDER BY id`, [jobId]);
   const now = new Date();
   if (!files.length || files.some((file) => file.deleted_at || (file.expires_at && file.expires_at <= now))) {
@@ -127,32 +128,44 @@ export async function printDocuments(jobId: number, connection: Pick<Pool, "quer
   return files;
 }
 
-export async function mixedPageColors(jobId: number, connection: PoolConnection) {
+export async function mixedPageColors(jobId: number, connection: PoolConnection, selection?: number[] | null) {
   const files = await printDocuments(jobId, connection);
   const sequence: PrintColor[] = [];
   for (const file of files) {
     const ranges = typeof file.page_ranges === "string" ? JSON.parse(file.page_ranges) as PrintRange[] : file.page_ranges;
     if (!ranges?.length) throw new Error("Color settings are missing for this order.");
+    let previousEnd = 0;
     for (const { start, end, color } of ranges) {
-      if (!color || !printColors.includes(color) || !Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start
-        || sequence.length + end - start + 1 > maxAutomaticPages) throw new Error("Color settings are invalid for this order.");
-      sequence.push(...Array<PrintColor>(end - start + 1).fill(color));
+      if (!color || !printColors.includes(color) || !Number.isInteger(start) || !Number.isInteger(end)
+        || start <= previousEnd || end < start || end > file.page_count) throw new Error("Color settings are invalid for this order.");
+      for (let page = start; page <= end; page++) sequence.push(color);
+      previousEnd = end;
     }
   }
   if (new Set(sequence).size !== 2) throw new Error("Mixed print settings are incomplete for this order.");
-  return sequence;
+  return selection ? selection.map((page) => sequence[page - 1]) : sequence;
 }
 
-export async function buildPrintPdf(jobId: number) {
-  const files = await printDocuments(jobId);
+export async function buildPrintPdf(jobId: number, selection?: number[] | null, connection: Pick<Pool, "query"> = db) {
+  const files = await printDocuments(jobId, connection);
   const output = await PDFDocument.create();
   const root = path.resolve(process.cwd(), "storage", "documents") + path.sep;
+  let offset = 0;
   for (const file of files) {
     const filename = path.resolve(process.cwd(), file.file_path);
     if (!filename.startsWith(root)) throw new Error("Original file is unavailable.");
     const ranges: PrintRange[] | null = typeof file.page_ranges === "string" ? JSON.parse(file.page_ranges) : file.page_ranges;
-    await appendPrintPages(output, await readFile(filename), ranges ?? []);
+    if (!selection) {
+      await appendPrintPages(output, await readFile(filename), ranges ?? []);
+    } else {
+      const pages = pageNumbers(ranges ?? []);
+      const selected = selection.filter((page) => page > offset && page <= offset + pages.length)
+        .map((page) => ({ start: pages[page - offset - 1], end: pages[page - offset - 1] }));
+      offset += pages.length;
+      if (selected.length) await appendPrintPages(output, await readFile(filename), selected);
+    }
   }
+  if (selection && output.getPageCount() !== selection.length) throw new Error("The selected reprint pages are unavailable.");
   const data = await output.save();
   if (data.byteLength > maxAutomaticPdfBytes) throw new Error("The selected PDF is too large to send as one batch.");
   return new Uint8Array(data);

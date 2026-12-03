@@ -8,7 +8,7 @@ import { cleanupExpiredDocuments } from "@/lib/document-cleanup";
 import { paymentDeadline } from "@/lib/order-retention";
 import { newPickupDetails } from "@/lib/pickup-order";
 import { colorRanges, pageNumbers, printColors, type PrintRange } from "@/lib/print-colors";
-import { appendPrintPages, bytesPerMB, maxAutomaticPages, maxAutomaticPdfBytes, maxOrderFiles, maxOrderUploadMB, maxPdfFileMB, printPaperSizes } from "@/lib/print-pdf";
+import { appendPrintPages, bytesPerMB, maxAutomaticPdfBytes, maxOrderFiles, maxOrderUploadMB, maxPdfFileMB, printPaperSizes } from "@/lib/print-pdf";
 
 const MAX_FILE_SIZE = maxPdfFileMB * bytesPerMB;
 const MAX_ORDER_SIZE = maxOrderUploadMB * bytesPerMB;
@@ -112,7 +112,6 @@ export async function POST(request: Request) {
       if (pageCount < 1 || pageCount > MAX_PAGES_PER_FILE) throw new Error(`${file.name} must contain between 1 and ${MAX_PAGES_PER_FILE} pages.`);
       const pageRanges = parsePageRanges(pageRangesByFile[index]);
       const selectedPages = selectedPageTotal(pageRanges, pageCount);
-      if (selectedPages > maxAutomaticPages) throw new Error(`Select up to ${maxAutomaticPages} pages per order.`);
       const selected = pageNumbers(pageRanges);
       let colorPages: number[] = colorMode === "colored" ? selected : [];
       if (colorMode === "mixed") {

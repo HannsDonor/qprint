@@ -4,11 +4,16 @@ import { getOwnerContext, getOwnerServices } from "@/lib/owner-data";
 import { paymongoMerchant } from "@/lib/paymongo";
 import ServiceCreateForm from "./service-create-form";
 import PaymentQrForm from "./payment-qr-form";
+import { db } from "@/lib/db";
+import { readShopHours, readShopPresets } from "@/lib/shop-print-settings";
+import { HoursForm, PresetsForm } from "./shop-print-forms";
 
 async function ServicesContent() {
   const owner = await getOwnerContext();
   const paymongo = paymongoMerchant(owner.shopId);
-  const services = await getOwnerServices(owner.shopId);
+  const [services, hours, presets] = await Promise.all([
+    getOwnerServices(owner.shopId), readShopHours(db, [owner.shopId]), readShopPresets(db, owner.shopId),
+  ]);
   const prices = new Map((services[0]?.prices ?? []).map((price) => [price.color_mode, price]));
   const initialPrices = {
     black_white: prices.get("black_white")?.price ?? "0.00",
@@ -30,6 +35,8 @@ async function ServicesContent() {
             ? <p>The counter generates a QR for each order and confirms payment automatically. {paymongo.live ? "Live mode." : "Test mode."}</p>
             : <><p>Customers scan this code at the counter to pay by GCash.</p><PaymentQrForm /></>}
         </section>
+        <HoursForm initialHours={hours.get(owner.shopId) ?? null} />
+        <PresetsForm initialPresets={presets} />
       </div>
     </div>
   </OwnerShell>;
