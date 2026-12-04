@@ -3,6 +3,7 @@ import { ArrowRight, ClipboardList, Clock3, PackageCheck, Printer } from "lucide
 import { Suspense } from "react";
 import OwnerShell from "@/components/owner-shell";
 import { getOwnerContext, getOwnerDashboardData, getOwnerDashboardSetup, type OwnerContext } from "@/lib/owner-data";
+import DailySummary from "./daily-summary";
 
 function money(amount: number) {
   return new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" }).format(amount);
@@ -98,7 +99,18 @@ async function DashboardStats({ shopId }: { shopId: number }) {
       </section>
 
       <section className="revenue-card owner-dashboard-revenue">
-        <div className="panel-heading"><h2>Today&apos;s revenue</h2></div>
+        <div className="panel-heading">
+          <h2>Today&apos;s revenue</h2>
+          <DailySummary
+            date={data.dayStart.toLocaleDateString("en-PH", { timeZone: "Asia/Manila", weekday: "short", month: "short", day: "numeric" })}
+            revenue={money(data.revenueToday)}
+            cash={money(data.paymentSummary.cash.amount)}
+            qr={money(data.paymentSummary.qr.amount)}
+            collectedToday={Number(metrics.collectedToday ?? 0)}
+            waitingToPrint={Number(metrics.waitingToPrint ?? 0)}
+            readyForPickup={Number(metrics.readyForPickup ?? 0)}
+          />
+        </div>
         <strong className="revenue-value">{money(data.revenueToday)}</strong>
         <span className="revenue-caption">Confirmed payments</span>
         <dl className="daily-payment-summary">

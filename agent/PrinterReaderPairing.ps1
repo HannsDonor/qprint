@@ -74,7 +74,7 @@ function Save-QPrintStartupShortcut([string]$Directory, [string]$PairingId, [Dia
     $hostPath = Join-Path ([Environment]::SystemDirectory) 'wscript.exe'
     $launcher = Join-Path $Reader.WorkingDirectory 'Start-QPrintReaderHidden.js'
     $command = (Format-QPrintWindowsArgument $Reader.FileName) + ' ' + $Reader.Arguments
-    $arguments = @('//B', '//NoLogo', '//E:JScript', (Format-QPrintWindowsArgument $launcher), (Format-QPrintWindowsArgument $command)) -join ' '
+    $arguments = @('//B', '//NoLogo', '//E:JScript', (Format-QPrintWindowsArgument $launcher), ([Uri]::EscapeDataString($command))) -join ' '
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut((Join-Path $Directory "QPrint Printer Reader $PairingId.lnk"))
     if ($shortcut.TargetPath -ieq $hostPath -and $shortcut.Arguments -ceq $arguments) { return }

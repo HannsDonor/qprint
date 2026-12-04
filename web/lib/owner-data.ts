@@ -72,12 +72,13 @@ export async function getOwnerDashboardData(shopId: number) {
   const end = new Date(start.getTime() + 24 * hourMs);
   const [[metricsRows], [recentJobs], [payments]] = await Promise.all([
     db.query<(RowDataPacket & {
-      totalOrders: number; awaitingPayment: number; waitingToPrint: number; readyForPickup: number;
+      totalOrders: number; awaitingPayment: number; waitingToPrint: number; readyForPickup: number; collectedToday: number;
     })[]>(`SELECT COUNT(*) AS totalOrders,
         COALESCE(SUM(status = 'awaiting_payment'), 0) AS awaitingPayment,
         COALESCE(SUM(paid_at IS NOT NULL AND status IN ('paid', 'queued')), 0) AS waitingToPrint,
-        COALESCE(SUM(status = 'ready_for_pickup'), 0) AS readyForPickup
-      FROM print_jobs WHERE shop_id = ?`, [shopId]),
+        COALESCE(SUM(status = 'ready_for_pickup'), 0) AS readyForPickup,
+        COUNT(CASE WHEN status = 'completed' AND completed_at >= ? AND completed_at < ? THEN 1 END) AS collectedToday
+      FROM print_jobs WHERE shop_id = ?`, [start, end, shopId]),
     db.query<(RowDataPacket & {
       job_code: string; status: string; total_price: string; created_at: Date; document_name: string | null;
     })[]>(`SELECT j.job_code, j.status, j.total_price, j.created_at,
@@ -102,6 +103,7 @@ export async function getOwnerDashboardData(shopId: number) {
   }
   const hourlyRevenue = Array.from(hourlyTotals, ([hour, revenue]) => ({ hour, revenue }));
   return {
+    dayStart: start,
     metrics: metricsRows[0],
     revenueToday: cash.amount + qr.amount,
     paymentSummary: { cash, qr },
