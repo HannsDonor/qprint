@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  allowedDevOrigins: ["qprint.test"],
   devIndicators: false,
   cacheComponents: true,
   partialPrefetching: true,

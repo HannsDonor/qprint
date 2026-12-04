@@ -5,7 +5,7 @@ type PageColors = Record<string, Record<number, PrintColor>>;
 const emptyColors: PageColors = {};
 
 export function usePdfColorDetection(
-  files: { file: File; previewUrl: string }[],
+  files: { file: File; id: string }[],
   selectedPages: number[][],
   enabled: boolean,
 ) {
@@ -22,7 +22,7 @@ export function usePdfColorDetection(
     async function scan() {
       const colors: PageColors = {};
       let incomplete = false;
-      for (const [index, { file, previewUrl }] of files.entries()) {
+      for (const [index, { file, id }] of files.entries()) {
         if (signal.aborted) return;
         const cachedPages = cachedFiles.get(file) ?? new Map<number, PrintColor | null>();
         cachedFiles.set(file, cachedPages);
@@ -46,7 +46,7 @@ export function usePdfColorDetection(
           if (color) fileColors[page] = color;
           else incomplete = true;
         }
-        colors[previewUrl] = fileColors;
+        colors[id] = fileColors;
       }
       return { selectedPages, colors, incomplete };
     }

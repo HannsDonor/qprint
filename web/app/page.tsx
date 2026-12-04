@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { QrCode, SlidersHorizontal, Upload } from "lucide-react";
 import type { RowDataPacket } from "mysql2";
 import { db } from "@/lib/db";
 import { printColors } from "@/lib/print-colors";
@@ -34,6 +35,7 @@ async function AvailableShops() {
   });
   if (!shops) return <div className="home-shop-message">
     <p role="status">Print shops are temporarily unavailable.</p>
+    <Link href="/order" className="home-button home-upload-fallback">Upload PDFs <HomeUploadStatus /></Link>
   </div>;
   return <HomeShopSearch exampleNames={await searchExamples(shops)} shops={shops.map(({ id, name, address, prices, availability }) => ({
     id, name, address, availability,
@@ -46,6 +48,12 @@ async function AvailableShops() {
   }))} />;
 }
 
+const steps = [
+  { icon: Upload, title: "Upload a PDF", description: "Choose a print shop and add your files." },
+  { icon: SlidersHorizontal, title: "Set up your print", description: "Pick your pages and print settings." },
+  { icon: QrCode, title: "Get your QR code", description: "Review the price, then show your QR at the counter." },
+];
+
 export default function Home() {
   return (
     <div className="qprint-home">
@@ -55,7 +63,8 @@ export default function Home() {
             <span className="order-brand-mark" aria-hidden="true"><i /><i /><i /><i /></span>
             <span>qprint<span>.</span></span>
           </Link>
-          <nav className="home-account-links" aria-label="Shop account">
+          <nav className="home-account-links" aria-label="Main navigation">
+            <a href="#find-a-shop" className="home-find-link">Find shops</a>
             <Link href="/register/shop" className="home-register">Register shop</Link>
             <Link href="/login" className="home-button home-button-secondary">Shop sign in</Link>
           </nav>
@@ -64,20 +73,21 @@ export default function Home() {
 
       <main>
         <section className="home-hero" aria-labelledby="home-title">
-          <div className="home-container home-hero-inner">
-            <div className="home-intro">
-              <h1 id="home-title">Print documents</h1>
-              <p>Upload your PDFs, then use your order QR to pay at any participating shop.</p>
-              <Link href="/order" className="home-button home-button-secondary home-upload">Upload files <HomeUploadStatus /></Link>
-            </div>
-
-            <section className="home-shop-search" id="find-a-shop" aria-labelledby="home-search-title">
-              <h2 id="home-search-title">Print shops</h2>
-              <Suspense fallback={<p className="home-shop-message" role="status">Loading print shops.</p>}>
-                <AvailableShops />
-              </Suspense>
-            </section>
+          <div className="home-container">
+            <h1 id="home-title">Print smart. <span>Stress less</span></h1>
+            <ol className="home-steps" aria-label="How to print">
+              {steps.map(({ icon: Icon, title, description }) => <li key={title}>
+                <span className="home-step-icon"><Icon size={21} aria-hidden="true" /></span>
+                <div><strong>{title}</strong><p>{description}</p></div>
+              </li>)}
+            </ol>
           </div>
+        </section>
+        <section className="home-container home-shop-search" id="find-a-shop" aria-labelledby="home-search-title">
+          <h2 id="home-search-title">Find a print shop</h2>
+          <Suspense fallback={<p className="home-shop-message" role="status">Loading print shops…</p>}>
+            <AvailableShops />
+          </Suspense>
         </section>
       </main>
     </div>
