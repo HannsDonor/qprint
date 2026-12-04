@@ -8,7 +8,7 @@ const { loadEnvConfig } = nextEnv;
 const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const columnsForTable = `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
   WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`;
-const migrations = ["009_print_order_hold.sql", "010_print_shop_automation.sql", "011_customer_order_updates.sql", "012_order_edits_and_shop_settings.sql"];
+const migrations = ["009_print_order_hold.sql", "010_print_shop_automation.sql", "011_customer_order_updates.sql", "012_order_edits_and_shop_settings.sql", "013_mixed_paper_orders.sql"];
 
 async function applyMigration(db, filename) {
     const sql = fs.readFileSync(path.join(web, "migrations", filename), "utf8");

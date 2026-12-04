@@ -32,9 +32,10 @@ function rowStatus(job: QueueJob) {
   return job.print ? printJobStatus(job.print.status) : job.dispatch ? dispatchLabels[job.dispatch.state] : isActivePrintJob(job) ? "Printing" : "Waiting";
 }
 
-async function requestDispatch(jobId: number, command: "next" | "retry" | "cancel" | "hold", checkedOutput = false) {
+async function requestDispatch(jobId: number, command: "next" | "retry" | "cancel" | "hold", checkedOutput = false,
+  confirmedRun?: { paperRunIndex: number; loadedPaper: string }) {
   const response = await fetch("/api/owner/queue/dispatch", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ jobId, command, checkedOutput }) });
+    body: JSON.stringify({ jobId, command, checkedOutput, ...confirmedRun }) });
   if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? "Could not request printing.");
 }
 
@@ -82,17 +83,22 @@ function QueueOrderDetails({ job, counter, available, canPrint, onChange }: { jo
   const settings = job.settings;
   const colorLabel = settings && (printColorLabels[settings.color as PrintColorMode] ?? settings.color);
   const dispatch = job.dispatch;
-  const retryRequiresCheck = dispatch?.state !== "failed";
+  const retryRequiresCheck = dispatch?.state !== "failed" || Boolean(job.paperRun);
 
   async function update(action: "link" | "ready" | "retry" | "cancel" | "hold") {
     if (busy) return;
     setBusy(true);
     setError("");
     try {
-      if (action === "retry" || action === "cancel" || action === "hold") await requestDispatch(job.id, action, checkedOutput);
-      else {
+      if (action === "retry" || action === "cancel" || action === "hold") {
+        const confirmedRun = action === "retry" && checkedOutput && job.paperRun && settings
+          ? { paperRunIndex: job.paperRun.index, loadedPaper: settings.paper }
+          : undefined;
+        await requestDispatch(job.id, action, checkedOutput, confirmedRun);
+      } else {
         const response = await fetch("/api/owner/queue/action", {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, jobId: job.id, spoolKey }),
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action, jobId: job.id, spoolKey, paperRunIndex: job.paperRun?.index }),
         });
         const body = await response.json().catch(() => null);
         if (!response.ok) throw new Error(body?.error ?? "Could not update the print queue.");
@@ -122,26 +128,31 @@ function QueueOrderDetails({ job, counter, available, canPrint, onChange }: { jo
 
     {job.print && printerFixes[job.print.status] && <p role="status">{printerFixes[job.print.status]}</p>}
     {dispatch?.state === "failed" && <p role="status">This order did not start printing. Check the printer and try again.</p>}
-    {job.outputCheck && <p role="status">Check the printed pages, then mark the order ready for pickup.</p>}
+    {job.outputCheck && <p role="status">{job.paperRun && job.paperRun.index + 1 < job.paperRun.total
+      ? `Check the ${settings?.paper} pages before moving to the next size.` : "Check the printed pages, then mark the order ready for pickup."}</p>}
     {dispatch?.held && <p role="status">This order is on hold. The queue can continue with the next paid order.</p>}
     {dispatch?.state === "review" && dispatch.held === false && !job.print && <Button type="button" variant="outline"
       disabled={busy} onClick={() => void update("hold")}>Put on hold</Button>}
     {job.dispatch && ["requested", "preparing"].includes(job.dispatch.state) && <Button type="button" variant="outline" disabled={busy} onClick={() => void update("cancel")}>Cancel print request</Button>}
     {dispatch && ["failed", "review", "submitted"].includes(dispatch.state) && !job.print && <div className="print-retry">
-      {retryRequiresCheck && <label><input type="checkbox" checked={checkedOutput} onChange={(event) => setCheckedOutput(event.target.checked)} /> I checked the printed pages and the printer queue. This order still needs to print.</label>}
+      {retryRequiresCheck && <label><input type="checkbox" checked={checkedOutput} onChange={(event) => setCheckedOutput(event.target.checked)} /> {job.paperRun
+        ? `I checked the output and loaded ${settings?.paper} paper for this run.`
+        : "I checked the printed pages and the printer queue. This order still needs to print."}</label>}
       <Button type="button" variant="outline" disabled={busy || (retryRequiresCheck && !checkedOutput) || !canPrint} onClick={() => void update("retry")}>
-        {dispatch.reprintPages ? `Retry pages ${formatPages(dispatch.reprintPages)}` : "Print again"}
+        {job.paperRun ? "Retry this paper run" : dispatch.reprintPages ? `Retry pages ${formatPages(dispatch.reprintPages)}` : "Print again"}
       </Button>
     </div>}
-    {!job.print && job.files.some((file) => file.ranges.length > 0)
+    {!job.paperRun && !job.print && job.files.some((file) => file.ranges.length > 0)
       && (job.manualLinked || (dispatch && ["failed", "review", "submitted"].includes(dispatch.state)))
       && <ReprintPagesForm jobId={job.id} paper={settings?.paper} disabled={busy || !canPrint} onChange={onChange} />}
-    <Button type="button" variant="outline" disabled={busy || (job.dispatch !== undefined && ["requested", "preparing", "sending"].includes(job.dispatch.state))} onClick={() => void update("ready")}>Mark ready for pickup</Button>
+    {(!job.paperRun || job.outputCheck) && <Button type="button" variant="outline" disabled={busy || (job.dispatch !== undefined && ["requested", "preparing", "sending"].includes(job.dispatch.state))} onClick={() => void update("ready")}>
+      {job.paperRun && job.paperRun.index + 1 < job.paperRun.total ? `Confirm ${settings?.paper} pages` : "Mark ready for pickup"}
+    </Button>}
     {(job.print || dispatch?.error || available.length > 0) && <details className="printer-reader-setup">
       <summary>Printer details</summary>
       {job.print && <p>Windows job #{job.print.spoolId}</p>}
       {dispatch?.error && <p>{dispatch.error}</p>}
-      {available.length > 0 && <div className="print-lane-actions">
+      {!job.paperRun && available.length > 0 && <div className="print-lane-actions">
         <label className="scanner-field">Already printing this order?
           <select value={spoolKey} disabled={busy} onChange={(event) => setSpoolKey(event.target.value)}>
             <option value="">Choose a print job</option>
@@ -293,7 +304,7 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
   const canPrint = Boolean(!error && data.automation && data.printer?.canPrint && !data.printer.switchingTo && data.printer.jobs.length === 0 && data.printer.status === "No issue reported"
     && !data.queue.some((job) => job.dispatch && ["requested", "preparing", "sending"].includes(job.dispatch.state)) && !busyTest && !sendingTest);
   const mixedBlocked = next?.settings?.color === "mixed" && !data.printer?.mixedColor;
-  const changePaper = data.autoPrint && data.activeBatch?.changePaper;
+  const changePaper = data.activeBatch?.changePaper;
   const blockedOrder = data.autoPrint ? data.autoBlocker : null;
   const printNote = data.printer ? printerFixes[data.printer.status] : null;
   const setupNote = !data.automation || data.monitor === "unavailable" ? "Printing from QPrint is unavailable. You can still open an order and download its files."
@@ -406,7 +417,9 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
             id={`print-order-${job.job_code}`}
             marker={isCurrent ? "Now" : job.position?.toString() ?? "—"}
             title={document || job.job_code}
-            description={document ? job.job_code : undefined}
+            description={job.paperRun && job.settings
+              ? [document ? job.job_code : null, job.settings.paper, `Run ${job.paperRun.index + 1} of ${job.paperRun.total}`].filter(Boolean).join(" · ")
+              : document ? job.job_code : undefined}
             status={job === next ? "Up next" : rowStatus(job)}
             print={job.print}
             current={isCurrent}

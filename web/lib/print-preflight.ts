@@ -4,9 +4,10 @@ import path from "node:path";
 import type { Pool, RowDataPacket } from "mysql2/promise";
 import { getPrinterMonitor } from "@/lib/printer-monitor";
 import { PrintQuoteError } from "@/lib/print-quote";
+import { readPaperRuns, type PaperRun } from "@/lib/paper-runs";
 import type { PrinterView } from "@/lib/print-queue";
 
-type PrintSettings = { paper_size: string; color_mode: string };
+type PrintSettings = { paper_size: string; color_mode: string; paper_sizes?: string[]; paper_runs?: PaperRun[] | string | null };
 
 export function printerSettingsIssue(printer: PrinterView | null, paper: string, color: string) {
   if (printer?.switchingTo) return "The shop is changing printers. Try again once the new printer connects.";
@@ -33,13 +34,19 @@ export async function checkOrderBeforePayment(connection: Pick<Pool, "query">, j
     throw new PrintQuoteError("This order's files are unavailable. Ask the customer to upload them again before paying.");
   }
   const settings = known ?? (await connection.query<(RowDataPacket & PrintSettings)[]>(
-    "SELECT paper_size, color_mode FROM print_settings WHERE job_id = ?", [jobId],
+    "SELECT paper_size, color_mode, paper_runs FROM print_settings WHERE job_id = ?", [jobId],
   ))[0][0];
   if (!settings) throw new PrintQuoteError("This order is missing its print settings. Ask the customer to place the order again.");
   const monitor = await getPrinterMonitor(shopId, connection).catch((error: { code?: string }) => {
     if (error.code !== "ER_NO_SUCH_TABLE") throw error;
     return null;
   });
-  const issue = printerSettingsIssue(monitor?.printer ?? null, settings.paper_size, settings.color_mode);
-  if (issue) throw new PrintQuoteError(issue);
+  const runs = settings.paper_sizes ?? readPaperRuns(settings.paper_runs).map((run) => run.paper);
+  if (runs.length > 1 && !monitor?.printer?.canPrint) {
+    throw new PrintQuoteError("Connect a print-enabled reader before accepting payment for this mixed-paper order.");
+  }
+  for (const paper of runs.length ? runs : [settings.paper_size]) {
+    const issue = printerSettingsIssue(monitor?.printer ?? null, paper, settings.color_mode);
+    if (issue) throw new PrintQuoteError(issue);
+  }
 }

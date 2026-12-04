@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { scheduleCollectedDocumentCleanup } from "@/lib/document-cleanup";
 import { findOwnerShop } from "@/lib/owner-data";
 import { getPrinterMonitor } from "@/lib/printer-monitor";
-import { busyDispatchStates, effectivePrintState, type DispatchRow } from "@/lib/print-dispatch";
+import { busyDispatchStates, effectivePrintState, paperRunCanBeChecked, readCurrentPaperRun, type DispatchRow } from "@/lib/print-dispatch";
 import { isSameOrigin } from "@/lib/same-origin";
 import { canOperateCounter, getOwnerSession } from "@/lib/session";
 import { deliverPickupAlerts } from "@/lib/pickup-alerts";
@@ -27,7 +27,10 @@ export async function POST(request: Request) {
     const connection = await db.getConnection();
     try {
       await connection.beginTransaction();
-      const monitor = action === "link" ? await getPrinterMonitor(shop.shopId, connection, true) : null;
+      const monitor = action === "link" || action === "ready" ? await getPrinterMonitor(shop.shopId, connection, true).catch((failure: { code?: string }) => {
+        if (failure.code === "ER_NO_SUCH_TABLE") return null;
+        throw failure;
+      }) : null;
       const [rows] = await connection.query<(RowDataPacket & { status: string; paid_at: Date })[]>(`SELECT status, paid_at FROM print_jobs
         WHERE id = ? AND shop_id = ? AND paid_at IS NOT NULL FOR UPDATE`, [jobId, shop.shopId]);
       const job = rows[0];
@@ -53,8 +56,13 @@ export async function POST(request: Request) {
         await connection.rollback();
         return NextResponse.json({ error: "This order is no longer in the paid queue." }, { status: 409 });
       }
+      const run = await readCurrentPaperRun(connection, jobId);
 
       if (action === "link") {
+        if (run) {
+          await connection.rollback();
+          return NextResponse.json({ error: "Print this mixed-paper order from the QPrint queue." }, { status: 409 });
+        }
         const printer = monitor?.printer;
         if (!printer?.jobs.some((entry) => entry.key === spoolKey)) {
           await connection.rollback();
@@ -73,14 +81,30 @@ export async function POST(request: Request) {
         await connection.execute(`DELETE FROM shop_printer_job_links WHERE job_id = ? AND shop_id = ?`, [jobId, shop.shopId]);
         await connection.execute(`INSERT INTO shop_printer_job_links (job_id, shop_id, spool_key) VALUES (?, ?, ?)`, [jobId, shop.shopId, spoolKey]);
       } else {
+        let dispatch: DispatchRow | undefined;
         try {
-          const [dispatches] = await connection.query<DispatchRow[]>(`SELECT state, updated_ms FROM shop_print_dispatches WHERE job_id = ? FOR UPDATE`, [jobId]);
-          if (dispatches[0] && busyDispatchStates.includes(effectivePrintState(dispatches[0]))) {
+          [[dispatch]] = await connection.query<DispatchRow[]>(`SELECT * FROM shop_print_dispatches WHERE job_id = ? FOR UPDATE`, [jobId]);
+          if (dispatch && busyDispatchStates.includes(effectivePrintState(dispatch))) {
             await connection.rollback();
             return NextResponse.json({ error: "Wait for the print attempt to finish before marking it ready." }, { status: 409 });
           }
         } catch (failure) {
           if ((failure as { code?: string }).code !== "ER_NO_SUCH_TABLE") throw failure;
+        }
+        if (run) {
+          if (body.paperRunIndex !== run.index || !paperRunCanBeChecked(dispatch, monitor?.printer ?? null, monitor?.lastSeen ?? 0)) {
+            await connection.rollback();
+            return NextResponse.json({ error: "Wait for this print run to finish, then open the order and check its pages." }, { status: 409 });
+          }
+          if (run.index + 1 < run.total) {
+            await connection.execute("UPDATE print_settings SET paper_run_index = ? WHERE job_id = ?", [run.index + 1, jobId]);
+            await connection.execute("DELETE FROM shop_print_dispatches WHERE job_id = ?", [jobId]);
+            await connection.execute("UPDATE print_jobs SET status = 'queued' WHERE id = ?", [jobId]);
+            await connection.execute(`INSERT INTO job_status_history (job_id, previous_status, new_status, changed_by, remarks)
+              VALUES (?, ?, 'queued', ?, ?)`, [jobId, job.status, session.userId, `${run.paper} pages checked. Waiting for the next paper size.`]);
+            await connection.commit();
+            return NextResponse.json({ ok: true, nextPaperRun: true });
+          }
         }
         await connection.execute(`UPDATE print_jobs SET status = 'ready_for_pickup' WHERE id = ?`, [jobId]);
         await connection.execute(`INSERT INTO job_status_history (job_id, previous_status, new_status, changed_by, remarks)

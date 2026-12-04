@@ -5,7 +5,8 @@ import path from "node:path";
 import { PDFDocument } from "pdf-lib";
 import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
 import { db } from "@/lib/db";
-import { planPrintBatch, printBatchLookahead } from "@/lib/print-batch";
+import { paperChangeNeeded, planPrintBatch, printBatchLookahead } from "@/lib/print-batch";
+import { readPaperRuns, type PaperRun } from "@/lib/paper-runs";
 import { pageNumbers, printColors, type PrintColor } from "@/lib/print-colors";
 import { appendPrintPages, maxAutomaticPdfBytes, type PrintRange } from "@/lib/print-pdf";
 import type { DispatchState, PrinterView } from "@/lib/print-queue";
@@ -57,10 +58,36 @@ export async function readPrintAutomation(shopId: number, connection: Pick<Pool,
   }
 }
 
+export const currentPaperSql = "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.paper_runs, CONCAT('$[', p.paper_run_index, '].paper'))), p.paper_size)";
+
+export async function readCurrentPaperRun(connection: Pick<Pool, "query">, jobId: number) {
+  const [[settings]] = await connection.query<(RowDataPacket & { paper_runs: PaperRun[] | string | null; paper_run_index: number })[]>(
+    "SELECT paper_runs, paper_run_index FROM print_settings WHERE job_id = ?", [jobId],
+  );
+  const runs = readPaperRuns(settings?.paper_runs);
+  if (!runs.length) return null;
+  const index = settings.paper_run_index;
+  const run = runs[index];
+  if (!run) throw new Error("The current paper run is missing.");
+  return { ...run, index, total: runs.length };
+}
+
+export function requiredPaperChange(loaded: string | null | undefined, job: { paper: string; mixedPaper?: boolean | number }) {
+  return job.mixedPaper && !loaded ? job.paper : paperChangeNeeded(loaded, job.paper);
+}
+
+export function paperRunCanBeChecked(dispatch: DispatchRow | undefined, printer: PrinterView | null, lastSeen: number) {
+  return Boolean(dispatch && (dispatch.state === "submitted" || dispatch.state === "review" || effectivePrintState(dispatch) === "review")
+    && printer && ["No issue reported", "Printing"].includes(printer.status)
+    && printer.jobs.every((job) => job.status === "Driver reports printed" || job.status === "Canceled")
+    && !awaitingSpoolerUpdate([dispatch], lastSeen));
+}
+
 async function paidPrintCandidates(shopId: number, connection: Pick<Pool, "query">, limit: number, reserved?: number[]) {
   const [jobs] = await connection.query<(RowDataPacket & {
-    id: number; job_code: string; paper: string; color: string; copies: number; orientation: string;
-  })[]>(`SELECT j.id, j.job_code, p.paper_size AS paper, p.color_mode AS color, p.copies, p.orientation
+    id: number; job_code: string; paper: string; color: string; copies: number; orientation: string; mixedPaper: number;
+  })[]>(`SELECT j.id, j.job_code, ${currentPaperSql} AS paper, p.color_mode AS color, p.copies, p.orientation,
+      p.paper_runs IS NOT NULL AS mixedPaper
     FROM print_jobs j JOIN print_settings p ON p.job_id = j.id
     LEFT JOIN shop_print_dispatches d ON d.job_id = j.id
     LEFT JOIN shop_printer_job_links l ON l.job_id = j.id

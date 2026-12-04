@@ -2,8 +2,7 @@ import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2";
 import { db } from "@/lib/db";
-import { awaitingSpoolerUpdate, blocksAutoPrint, buildPrintPdf, effectivePrintState, mixedPageColors, newAttemptId, nextPaidBatch, nextPaidPrint, printerCanAccept, printTransaction, readPrintAutomation, reconcileReaderRun, type DispatchRow } from "@/lib/print-dispatch";
-import { paperChangeNeeded } from "@/lib/print-batch";
+import { awaitingSpoolerUpdate, blocksAutoPrint, buildPrintPdf, currentPaperSql, effectivePrintState, mixedPageColors, newAttemptId, nextPaidBatch, nextPaidPrint, printerCanAccept, printTransaction, readCurrentPaperRun, readPrintAutomation, reconcileReaderRun, requiredPaperChange, type DispatchRow } from "@/lib/print-dispatch";
 import { getPrinterMonitor, printerTokenHash } from "@/lib/printer-monitor";
 import { buildPrinterTestPage, printerTestStatus, readPrinterTest } from "@/lib/printer-test";
 
@@ -34,7 +33,8 @@ export async function POST(request: Request) {
         WHERE m.token_hash = ? AND d.attempt_id = ? AND d.lease = ?`, [printerTokenHash(token), body.attemptId, body.lease]);
       const dispatch = dispatches[0];
       if (!dispatch || effectivePrintState(dispatch) !== "preparing") return error("This print attempt is no longer available.");
-      const pdf = await buildPrintPdf(dispatch.job_id, dispatch.reprint_pages);
+      const run = await readCurrentPaperRun(db, dispatch.job_id);
+      const pdf = await buildPrintPdf(dispatch.job_id, dispatch.reprint_pages ?? run?.pages);
       return new Response(pdf, { headers: { "Content-Type": "application/pdf", "Cache-Control": "no-store" } });
     }
 
@@ -60,8 +60,8 @@ export async function POST(request: Request) {
         // Wait for a new idle Windows report after the preceding job was handed to the spooler.
         if (awaitingSpoolerUpdate(test ? [...inFlight, test] : inFlight, monitors[0].last_seen_ms ?? 0, now)) return empty();
 
-        const [candidates] = await connection.query<(DispatchRow & { id: number; job_code: string; paper: string; color: string; copies: number; orientation: string })[]>(`SELECT d.*, d.job_id AS id, j.job_code,
-          p.paper_size AS paper, p.color_mode AS color, p.copies, p.orientation
+        const [candidates] = await connection.query<(DispatchRow & { id: number; job_code: string; paper: string; color: string; copies: number; orientation: string; mixedPaper: number })[]>(`SELECT d.*, d.job_id AS id, j.job_code,
+          ${currentPaperSql} AS paper, p.color_mode AS color, p.copies, p.orientation, p.paper_runs IS NOT NULL AS mixedPaper
           FROM shop_print_dispatches d JOIN print_jobs j ON j.id = d.job_id JOIN print_settings p ON p.job_id = j.id
           LEFT JOIN shop_printer_job_links l ON l.job_id = j.id
           WHERE d.shop_id = ? AND d.state = 'requested' AND j.paid_at IS NOT NULL AND j.status IN ('queued','printing') AND l.job_id IS NULL
@@ -78,20 +78,23 @@ export async function POST(request: Request) {
           && !inFlight.some((row) => blocksAutoPrint(row, now));
         const batch = canAutoPrint && automation?.batchIds ? await nextPaidBatch(shopId, connection, automation.batchIds) : null;
         const autoJob = batch ? batch[0] : canAutoPrint ? await nextPaidPrint(shopId, connection) : undefined;
-        if (autoJob && paperChangeNeeded(automation?.loadedPaper, autoJob.paper)) return empty();
+        if (autoJob && requiredPaperChange(automation?.loadedPaper, autoJob)) return empty();
         const job = requested ?? autoJob;
         if (!job || (job.color === "mixed" && !currentReader)) return empty();
         const jobId = job.id;
         const attemptId = requested?.attempt_id ?? newAttemptId();
         const lease = randomBytes(32).toString("hex");
         const selection = requested?.reprint_pages;
+        const run = job.mixedPaper ? await readCurrentPaperRun(connection, jobId) : null;
+        if (run && requiredPaperChange(automation?.loadedPaper, job)) return empty();
+        const selectedPages = selection ?? run?.pages;
         let color = job.color;
         let pageColors;
         let failureMessage = null;
         try {
           if (color === "mixed") {
-            pageColors = await mixedPageColors(jobId, connection, selection);
-            if (selection && new Set(pageColors).size === 1) {
+            pageColors = await mixedPageColors(jobId, connection, selectedPages);
+            if (selectedPages && new Set(pageColors).size === 1) {
               color = pageColors[0];
               pageColors = undefined;
             }
@@ -171,8 +174,8 @@ export async function POST(request: Request) {
         const automation = await readPrintAutomation(shopId, connection);
         if (automation?.batchIds) {
           await connection.execute(`INSERT INTO shop_print_automation (shop_id, enabled, loaded_paper)
-            SELECT ?, FALSE, paper_size FROM print_settings WHERE job_id = ?
-            ON DUPLICATE KEY UPDATE loaded_paper = (SELECT paper_size FROM print_settings WHERE job_id = ?)`,
+            SELECT ?, FALSE, ${currentPaperSql} FROM print_settings p WHERE job_id = ?
+            ON DUPLICATE KEY UPDATE loaded_paper = (SELECT ${currentPaperSql} FROM print_settings p WHERE job_id = ?)`,
             [shopId, dispatch.job_id, dispatch.job_id]);
         }
         if (job.status !== "printing") {

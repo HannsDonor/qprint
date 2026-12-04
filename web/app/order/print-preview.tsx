@@ -5,7 +5,7 @@ import { ExternalLink, X } from "lucide-react";
 import { appendPrintPages, fitPrintPreview, type PrintOrientation, type PrintRange } from "@/lib/print-pdf";
 
 export default function PrintPreview({ files, paper, orientation }: {
-  files: { file: File; pageRanges: PrintRange[] }[]; paper: string; orientation: PrintOrientation;
+  files: { file: File; pageRanges: PrintRange[] }[]; paper: string | readonly string[]; orientation: PrintOrientation;
 }) {
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);

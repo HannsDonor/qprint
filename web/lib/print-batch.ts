@@ -2,7 +2,7 @@ export type BatchOrder = { id: number; paper: string };
 export const printBatchLookahead = 12;
 const maxBatchSize = 4;
 
-function paperSize(paper: string) {
+export function paperSize(paper: string) {
   return paper === "Short" ? "Letter" : paper;
 }
 

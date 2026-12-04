@@ -189,6 +189,10 @@
 .track-action { display: grid; justify-items: start; gap: 9px; }
 .print-orientation-note { display: flex; flex-wrap: wrap; align-items: center; gap: 9px 12px; margin: 12px 0; }
 .pdf-paper-note { margin: 6px 0 0; color: var(--qp-muted); font-size: 14px; line-height: 1.4; }
+.paper-by-file { margin-top: 12px; }
+.paper-by-file > summary { width: fit-content; cursor: pointer; color: var(--green-dark); font-size: 14px; font-weight: 600; }
+.paper-by-file > .settings-grid { margin-top: 10px; }
+.paper-by-file .field-label { overflow-wrap: anywhere; }
 .print-preview-margin { margin: 0; padding: 8px 16px; color: var(--qp-muted); }
 .order-price-estimates > small { display: block; margin-top: 9px; color: var(--qp-muted); }
 .order-page button:focus-visible,

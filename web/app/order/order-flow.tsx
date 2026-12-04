@@ -5,6 +5,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Upload, X } from "lucide-react";
 import { bytesPerMB, maxOrderFiles, maxOrderUploadMB, maxPdfFileMB, printPaperSizes, readPrintPageLayouts, type PrintOrientation, type PrintPageLayout } from "@/lib/print-pdf";
 import { formatPages, oppositePrintColor, pageNumbers, printColorLabels, printColors, type PrintColor, type PrintColorMode } from "@/lib/print-colors";
+import { paperSize } from "@/lib/print-batch";
+import { countRunColors, planPaperRuns } from "@/lib/paper-runs";
 import type { OrderResult } from "./order-confirmation";
 import { acceptedUploadTypes, preparePrintUpload, uploadExtension } from "./prepare-upload";
 import { usePdfColorDetection } from "./use-pdf-color-detection";
@@ -45,6 +47,7 @@ export default function OrderFlow() {
   const [previewPage, setPreviewPage] = useState(1);
   const [error, setError] = useState("");
   const [paperChoice, setPaperChoice] = useState<string | null>(null);
+  const [filePapers, setFilePapers] = useState<Record<string, string>>({});
   const [printMode, setPrintMode] = useState<PrintMode>("automatic");
   const [pageOverrides, setPageOverrides] = useState<PageOverrides>({});
   const [showPageColors, setShowPageColors] = useState(false);
@@ -79,15 +82,18 @@ export default function OrderFlow() {
   </p> : null;
   const layouts = useMemo(() => selectedPagesByFile.flatMap((pages, index) =>
     pages.flatMap((page) => files[index].pageLayouts?.[page - 1] ?? [])), [files, selectedPagesByFile]);
-  const selectedPaperSizes = new Set(layouts.flatMap(({ paper }) => paper ?? []));
-  const detectedPaper = selectedPaperSizes.size === 1 ? selectedPaperSizes.values().next().value : null;
-  const paper = paperChoice ?? detectedPaper ?? "A4";
+  const selectedPaperSizes = new Set(layouts.flatMap(({ paper }) => paper ? [paperSize(paper)] : []));
+  const fallbackPaper = (selectedPaperSizes.size === 1 ? selectedPaperSizes.values().next().value : undefined) ?? "A4";
+  const pagePapers = selectedPagesByFile.flatMap((pages, index) => pages.map((page) =>
+    paperChoice || filePapers[files[index].previewUrl] || files[index].pageLayouts[page - 1]?.paper || fallbackPaper));
+  const paperRuns = planPaperRuns(pagePapers);
+  const paper = paperRuns[0]?.paper ?? paperChoice ?? fallbackPaper;
   const orientations = layouts.flatMap(({ orientation }) => orientation ?? []);
   const detectedOrientation = orientations.every((item) => item === orientations[0]) ? orientations[0] : undefined;
   const orientation = orientationChoice ?? detectedOrientation ?? "portrait";
-  const paperNote = detectedPaper ? `Document pages use ${detectedPaper}.`
-    : selectedPaperSizes.size > 1 ? "The selected pages use different sizes. Choose one paper size for this order."
-    : "Choose the paper size for the selected pages.";
+  const paperNote = paperRuns.length > 1
+    ? paperRuns.map((run) => `${run.paper} · ${run.pages.length} ${run.pages.length === 1 ? "page" : "pages"}`).join(" / ")
+    : `Selected pages will print on ${paper}.`;
   const alternative: PrintOrientation = orientation === "portrait" ? "landscape" : "portrait";
   const mismatch = orientations.filter((choice) => choice === alternative).length;
   const orientationNote = mismatch > 0 && <div className="print-orientation-note" role="status">
@@ -99,6 +105,9 @@ export default function OrderFlow() {
   const colorCount = colorPlan.reduce((sum, pages) => sum + pages.length, 0);
   const counts = { black_white: selectedPageCount - colorCount, colored: colorCount };
   const orderColor: PrintColorMode = colorCount === 0 ? "black_white" : counts.black_white === 0 ? "colored" : "mixed";
+  const orderedColors = selectedPagesByFile.flatMap((pages, index) => pages.map((page): PrintColor =>
+    pagePrintColors[files[index].previewUrl]?.[page] ?? defaultColor));
+  const paperEstimates = paperRuns.map((run) => ({ paper: run.paper, pages: countRunColors(run, orderedColors) }));
   const validCopies = Number.isInteger(copies) && copies >= 1 && copies <= 999;
   const canMarkPreviewPage = step === 1 && previewDocument?.pageRanges.some(({ start, end }) => previewPage >= start && previewPage <= end);
   const previewPageMarked = previewDocument && pagePrintColors[previewDocument.previewUrl]?.[previewPage] === otherColor;
@@ -207,6 +216,7 @@ export default function OrderFlow() {
       form.set("copies", String(copies));
       form.set("orientation", orientation);
       form.set("pageRanges", JSON.stringify(files.map((document) => document.pageRanges)));
+      if (paperRuns.length > 1) form.set("pagePapers", JSON.stringify(pagePapers));
       if (orderColor === "mixed") form.set("colorPages", JSON.stringify(colorPlan));
       for (const document of files) form.append("documents", document.file, document.file.name);
       const response = await fetch("/api/orders", { method: "POST", body: form });
@@ -246,6 +256,7 @@ export default function OrderFlow() {
     setFiles([]);
     setPreviewDocument(null);
     setPaperChoice(null);
+    setFilePapers({});
     setPrintMode("automatic");
     setPageOverrides({});
     setShowPageColors(false);
@@ -402,7 +413,10 @@ export default function OrderFlow() {
             <div className="settings-grid">
               <div className="settings-group">
                 <label className="field-label" htmlFor="paper-size">Paper size</label>
-                <select id="paper-size" value={paper} onChange={(event) => setPaperChoice(event.target.value)} aria-describedby="pdf-paper-note">{printPaperSizes.map((item) => <option key={item} value={item}>{item}</option>)}</select>
+                <select id="paper-size" value={paperChoice ?? ""} onChange={(event) => setPaperChoice(event.target.value || null)} aria-describedby="pdf-paper-note">
+                  <option value="">Use document sizes</option>
+                  {printPaperSizes.map((item) => <option key={item} value={item}>{item}</option>)}
+                </select>
               </div>
               <div className="settings-group">
                 <label className="field-label" htmlFor="orientation">Orientation</label>
@@ -414,6 +428,19 @@ export default function OrderFlow() {
               </div>
             </div>
             <p id="pdf-paper-note" className="pdf-paper-note">{paperNote}</p>
+            {paperChoice === null && <details className="paper-by-file">
+              <summary>Paper by file</summary>
+              <div className="settings-grid">{files.map((item) => <label className="settings-group" key={item.previewUrl}>
+                <span className="field-label">{item.source.name}</span>
+                <select aria-label={`Paper size for ${item.source.name}`} value={filePapers[item.previewUrl] ?? ""} onChange={(event) => {
+                  const size = event.target.value;
+                  setFilePapers((previous) => ({ ...previous, [item.previewUrl]: size }));
+                }}>
+                  <option value="">Use document sizes</option>
+                  {printPaperSizes.map((size) => <option key={size}>{size}</option>)}
+                </select>
+              </label>)}</div>
+            </details>}
             {orientationNote}
             <fieldset className="settings-group color-choices">
               <legend className="field-label">Print mode</legend>
@@ -463,12 +490,12 @@ export default function OrderFlow() {
               })}
             </div>
             <div className="order-summary">
-              <div><strong>{paper}{!checkingColors && <> · {printColorLabels[orderColor]}</>} · {orientation} · {copies} {copies === 1 ? "copy" : "copies"}</strong></div>
+              <div><strong>{paperRuns.map((run) => run.paper).join(" / ")}{!checkingColors && <> · {printColorLabels[orderColor]}</>} · {orientation} · {copies} {copies === 1 ? "copy" : "copies"}</strong></div>
             </div>
             {colorStatus}
-            {validCopies && !checkingColors && <PrintEstimates paper={paper} pages={counts} copies={copies} />}
+            {validCopies && !checkingColors && <PrintEstimates runs={paperEstimates} copies={copies} />}
             {orientationNote}
-            <PrintPreview files={files} paper={paper} orientation={orientation} />
+            <PrintPreview files={files} paper={pagePapers} orientation={orientation} />
           </>}
 
           {step === 2 && orderResult && <>
@@ -476,7 +503,7 @@ export default function OrderFlow() {
               <h2 ref={stepHeading} tabIndex={-1}>Order QR</h2>
             </div>
             <OrderConfirmation order={orderResult} files={files.map(({ source }) => source)} />
-            {validCopies && <PrintEstimates paper={paper} pages={counts} copies={copies} />}
+            {validCopies && <PrintEstimates runs={paperEstimates} copies={copies} />}
           </>}
 
           {error && <p className="inline-error" role="alert">{error}</p>}

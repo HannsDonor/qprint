@@ -61,10 +61,10 @@ export async function POST(request: Request) {
         : order.shop_id === null ? null : order.total_price,
       quote: quote ? {
         shopId: shop.shopId, totalCents: quote.totalCents, revision: quote.revision, ...quote.settings,
-        items: quote.items.map(({ mode, quantity, unitPriceCents, subtotalCents }) => ({ mode, quantity, unitPriceCents, subtotalCents })),
+        items: quote.items.map(({ paper, mode, quantity, unitPriceCents, subtotalCents }) => ({ paper, mode, quantity, unitPriceCents, subtotalCents })),
       } : null,
       settings: settings?.settings ?? null, settingsRevision: settings?.revision ?? null,
-      presets: settings ? await readShopPresets(db, shop.shopId) : [],
+      presets: settings && !settings.paperRuns.length ? await readShopPresets(db, shop.shopId) : [],
       manualPaymentOpen: Boolean(manual), checkoutIssue,
       shopName: shop.shopName, inQueue, collected, pickupJobId: readyForPickup ? order.id : null,
       paymongoEnabled: Boolean(paymongoMerchant(shop.shopId)),

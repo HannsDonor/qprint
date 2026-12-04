@@ -24,7 +24,8 @@ export async function queuePayment(connection: PoolConnection, {
   if (quote) {
     for (const item of quote.items) {
       await connection.execute(`INSERT INTO print_job_items (job_id, service_id, service_price_id, service_name, option_name, quantity, unit_price, subtotal)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [jobId, item.price.service_id, item.price.price_id, item.price.service_name, printColorLabels[item.mode],
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [jobId, item.price.service_id, item.price.price_id, item.price.service_name,
+        item.paper ? `${item.paper} · ${printColorLabels[item.mode]}` : printColorLabels[item.mode],
         item.quantity, printAmount(item.unitPriceCents), printAmount(item.subtotalCents)]);
     }
     await connection.execute(`INSERT INTO payments (job_id, amount, payment_method, payment_status, paid_at, confirmed_by, reference_number)

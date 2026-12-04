@@ -1,15 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { PrintColor } from "@/lib/print-colors";
-import { estimatePrintTotal } from "@/lib/print-estimate";
+import { estimatePrintTotal, type PaperEstimate } from "@/lib/print-estimate";
 import type { PrintShop } from "@/lib/print-shops";
 import { nextOpeningMessage } from "@/lib/shop-hours";
 
 const money = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
 
-export default function PrintEstimates({ paper, pages, copies }: {
-  paper: string; pages: Record<PrintColor, number>; copies: number;
+export default function PrintEstimates({ runs, copies }: {
+  runs: PaperEstimate[]; copies: number;
 }) {
   const [shops, setShops] = useState<PrintShop[] | null>(null);
   useEffect(() => {
@@ -31,8 +30,8 @@ export default function PrintEstimates({ paper, pages, copies }: {
   if (!shops) return null;
   const estimates = shops.flatMap((shop) => {
     const printer = shop.live?.printer;
-    if (printer && (!printer.paperSizes.includes(paper) || (pages.colored > 0 && !printer.color))) return [];
-    const total = estimatePrintTotal(shop.prices, paper, pages, copies);
+    if (printer && runs.some(({ paper, pages }) => !printer.paperSizes.includes(paper) || (pages.colored > 0 && !printer.color))) return [];
+    const total = estimatePrintTotal(shop.prices, runs, copies);
     return total === null ? [] : [{ shop, total, confirmed: Boolean(shop.live?.available && printer) }];
   }).sort((a, b) => Number(b.shop.availability.open) - Number(a.shop.availability.open)
     || Number(b.confirmed) - Number(a.confirmed)

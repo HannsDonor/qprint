@@ -9,6 +9,7 @@ import { paymentDeadline } from "@/lib/order-retention";
 import { newPickupDetails } from "@/lib/pickup-order";
 import { colorRanges, pageNumbers, printColors, type PrintRange } from "@/lib/print-colors";
 import { appendPrintPages, bytesPerMB, maxAutomaticPdfBytes, maxOrderFiles, maxOrderUploadMB, maxPdfFileMB, printPaperSizes } from "@/lib/print-pdf";
+import { planPaperRuns, type PaperRun } from "@/lib/paper-runs";
 
 const MAX_FILE_SIZE = maxPdfFileMB * bytesPerMB;
 const MAX_ORDER_SIZE = maxOrderUploadMB * bytesPerMB;
@@ -90,6 +91,7 @@ export async function POST(request: Request) {
   if (files.length < 1 || files.length > maxOrderFiles) return NextResponse.json({ error: `Upload between 1 and ${maxOrderFiles} PDFs.` }, { status: 400 });
 
   const documents: UploadedDocument[] = [];
+  let paperRuns: PaperRun[] = [];
   let totalBytes = 0;
   const storageDirectory = path.join(process.cwd(), "storage", "documents");
   await mkdir(storageDirectory, { recursive: true, mode: 0o700 });
@@ -128,6 +130,14 @@ export async function POST(request: Request) {
         pageRanges: colorMode === "mixed" ? colorRanges(selected, colorPages) : pageRanges,
         storedName: `${randomBytes(24).toString("hex")}${extension}`, path: "",
       });
+    }
+    if (formData.has("pagePapers")) {
+      const pagePapers: unknown = JSON.parse(String(formData.get("pagePapers")));
+      const count = documents.reduce((sum, item) => sum + item.selectedPages, 0);
+      if (!Array.isArray(pagePapers) || pagePapers.length !== count || pagePapers.some((size) => !allowedPapers.has(size))) {
+        throw new Error("Choose a valid paper size for every selected page.");
+      }
+      paperRuns = planPaperRuns(pagePapers);
     }
     if ((await printPreview.save()).byteLength > maxAutomaticPdfBytes) throw new Error("The selected pages are too large to print as one order. Use a smaller PDF or split the order.");
   } catch (error) {
@@ -168,8 +178,12 @@ export async function POST(request: Request) {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [jobId, originalFilename, document.storedName, document.path, document.file.size, document.file.type || "application/octet-stream", document.pageCount, JSON.stringify(document.pageRanges), expiresAt]);
     }
 
+    const firstPaper = paperRuns[0]?.paper ?? paperSize;
     await connection.execute(`INSERT INTO print_settings (job_id, paper_size, color_mode, copies, orientation)
-      VALUES (?, ?, ?, ?, ?)`, [jobId, paperSize, savedColorMode, copies, orientation]);
+      VALUES (?, ?, ?, ?, ?)`, [jobId, firstPaper, savedColorMode, copies, orientation]);
+    if (paperRuns.length > 1) {
+      await connection.execute("UPDATE print_settings SET paper_runs = ? WHERE job_id = ?", [JSON.stringify(paperRuns), jobId]);
+    }
 
     await connection.execute(`INSERT INTO job_status_history (job_id, previous_status, new_status, remarks)
       VALUES (?, NULL, 'awaiting_payment', 'Print order submitted; awaiting in-shop payment.')`, [jobId]);
@@ -181,7 +195,7 @@ export async function POST(request: Request) {
       status: "awaiting_payment",
       expiresAt: expiresAt.toISOString(),
       documents: documents.map((document) => ({ name: document.file.name, pages: document.selectedPages, colorPages: document.colorPages })),
-      settings: { paperSize, colorMode: savedColorMode, copies, orientation },
+      settings: { paperSize: firstPaper, paperSizes: paperRuns.length > 1 ? paperRuns.map((run) => run.paper) : [firstPaper], colorMode: savedColorMode, copies, orientation },
     }, { status: 201 });
   } catch (error) {
     await connection.rollback().catch((rollbackError: unknown) => console.error("Could not roll back QPrint order", rollbackError));

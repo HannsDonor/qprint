@@ -5,8 +5,9 @@ import type { RowDataPacket } from "mysql2";
 import { db } from "@/lib/db";
 import { canOperateCounter, getOwnerSession } from "@/lib/session";
 import { cleanupExpiredDocuments } from "@/lib/document-cleanup";
-import { blocksAutoPrint, effectivePrintState, readPrintAutomation, type DispatchRow } from "@/lib/print-dispatch";
-import { paperChangeNeeded, planPrintBatch } from "@/lib/print-batch";
+import { blocksAutoPrint, currentPaperSql, effectivePrintState, paperRunCanBeChecked, readPrintAutomation, requiredPaperChange, type DispatchRow } from "@/lib/print-dispatch";
+import { planPrintBatch } from "@/lib/print-batch";
+import { readPaperRuns, type PaperRun } from "@/lib/paper-runs";
 import { getPrinterMonitor } from "@/lib/printer-monitor";
 import { printerTestStatus, readPrinterTest } from "@/lib/printer-test";
 import { isActivePrintJob, isWaitingPrintJob, type PrintQueueData, type QueueFile, type QueueJob } from "@/lib/print-queue";
@@ -149,12 +150,12 @@ export async function getOwnerQueue(shopId: number, { includeFiles = true } = {}
   const [rows] = await db.query<(RowDataPacket & {
     id: number; job_code: string; status: "printing" | "queued";
     total_price: string; paper_size: string | null; color_mode: string;
-    copies: number; orientation: string;
+    copies: number; orientation: string; paper_runs: PaperRun[] | string | null; paper_run_index: number;
     document_name: string | null;
   })[]>(`SELECT j.id, j.job_code, j.status, j.total_price,
-      ps.paper_size, ps.color_mode, ps.copies, ps.orientation,
+      ${currentPaperSql} AS paper_size, p.color_mode, p.copies, p.orientation, p.paper_runs, p.paper_run_index,
       ${includeFiles ? "(SELECT d.original_filename FROM documents d WHERE d.job_id = j.id ORDER BY d.id LIMIT 1)" : "NULL"} AS document_name
-    FROM print_jobs j LEFT JOIN print_settings ps ON ps.job_id = j.id
+    FROM print_jobs j LEFT JOIN print_settings p ON p.job_id = j.id
     WHERE j.shop_id = ? AND j.status IN ('printing', 'queued') AND j.paid_at IS NOT NULL
     ORDER BY CASE WHEN j.status = 'printing' THEN 0 ELSE 1 END, j.paid_at ASC, j.id ASC`, [shopId]);
 
@@ -176,10 +177,12 @@ export async function getOwnerQueue(shopId: number, { includeFiles = true } = {}
   let printer: PrintQueueData["printer"] = null;
   let monitor: PrintQueueData["monitor"] = "unavailable";
   let printerSelection = false;
+  let printerLastSeen = 0;
   const links = new Map<number, string>();
   try {
     const report = await getPrinterMonitor(shopId);
     printer = report.printer;
+    printerLastSeen = report.lastSeen;
     printerSelection = report.selectable;
     monitor = printer ? "online" : report.paired ? "offline" : "unpaired";
     if (report.paired) {
@@ -208,9 +211,11 @@ export async function getOwnerQueue(shopId: number, { includeFiles = true } = {}
 
   const assignedKeys = new Set(links.values());
   const queue: QueueJob[] = rows.map((row) => {
-    const windowsJob = printer?.jobs.find((job) => job.key === links.get(row.id))
-      ?? printer?.jobs.find((job) => job.orderCode === row.job_code && !assignedKeys.has(job.key));
     const attempt = dispatchByJob.get(row.id);
+    const runs = readPaperRuns(row.paper_runs);
+    const paperRun = runs.length ? { index: row.paper_run_index, total: runs.length } : undefined;
+    const windowsJob = paperRun && !attempt ? undefined : printer?.jobs.find((job) => job.key === links.get(row.id))
+      ?? printer?.jobs.find((job) => job.orderCode === row.job_code && !assignedKeys.has(job.key));
     const state = attempt && effectivePrintState(attempt);
     const timeoutMessage = state === "failed" ? "The reader stopped before sending this order to Windows."
       : "The reader stopped before confirming whether Windows received this order.";
@@ -220,7 +225,7 @@ export async function getOwnerQueue(shopId: number, { includeFiles = true } = {}
       reprintPages: attempt.reprint_pages,
       error: attempt.error ?? (state === attempt.state ? null : timeoutMessage),
     } : undefined;
-    const outputCheck = dispatch?.state !== "failed" && dispatch?.state !== "review"
+    const outputCheck = paperRun ? paperRunCanBeChecked(attempt, printer, printerLastSeen) : dispatch?.state !== "failed" && dispatch?.state !== "review"
       && (windowsJob?.status === "Driver reports printed"
         || (dispatch?.state === "submitted" && attempt?.driver_completed_ms === attempt?.updated_ms));
     return {
@@ -228,7 +233,7 @@ export async function getOwnerQueue(shopId: number, { includeFiles = true } = {}
       totalPrice: Number(row.total_price), position: null, print: windowsJob ?? null,
       settings: row.paper_size ? { paper: row.paper_size, color: row.color_mode, copies: row.copies, orientation: row.orientation } : null,
       files: files.get(row.id) ?? [],
-      dispatch, manualLinked: links.has(row.id), outputCheck,
+      dispatch, manualLinked: links.has(row.id), outputCheck, paperRun,
     };
   });
   queue.sort((a, b) => Number(isActivePrintJob(b)) - Number(isActivePrintJob(a)));
@@ -236,7 +241,7 @@ export async function getOwnerQueue(shopId: number, { includeFiles = true } = {}
   const waiting = queue.filter(isWaitingPrintJob);
   const batch = printAutomation?.enabled && printAutomation.batchIds ? planPrintBatch(waiting.flatMap((job) =>
     job.settings ? [{ id: job.id, ...job.settings }] : [],
-  ), printAutomation.batchIds) : [];
+  ), printAutomation.batchIds) : waiting[0]?.paperRun && waiting[0].settings ? [{ id: waiting[0].id, ...waiting[0].settings }] : [];
   const plannedIds = batch.map((job) => job.id);
   const orderIds = [...plannedIds, ...waiting.filter((job) => !plannedIds.includes(job.id)).map((job) => job.id)];
   const positions = new Map(orderIds.map((id, index) => [id, index + 1]));
@@ -244,7 +249,9 @@ export async function getOwnerQueue(shopId: number, { includeFiles = true } = {}
   const activeBatch = batch.length ? {
     paper: batch[0].paper,
     jobIds: plannedIds,
-    changePaper: paperChangeNeeded(printAutomation?.loadedPaper, batch[0].paper),
+    changePaper: requiredPaperChange(printAutomation?.loadedPaper, {
+      paper: batch[0].paper, mixedPaper: waiting.some((job) => job.id === batch[0].id && job.paperRun),
+    }),
   } : undefined;
   const test = includeFiles && monitor !== "unavailable" ? await readPrinterTest(shopId) : undefined;
   const printerTest = test ? { state: printerTestStatus(test), error: test.error } : test;
@@ -261,9 +268,10 @@ export async function getOwnerOrders(shopId: number) {
   const [rows] = await db.query<(RowDataPacket & {
     id: number; job_code: string; status: string;
     total_price: string; created_at: Date; paid_at: Date | null; expires_at: Date | null;
-    document_name: string | null; payment_status: string | null;
+    document_name: string | null; payment_status: string | null; mixedPaper: number;
   })[]>(`SELECT j.id, j.job_code, j.status, j.total_price,
     j.created_at, j.paid_at, j.expires_at,
+      EXISTS(SELECT 1 FROM print_settings p WHERE p.job_id = j.id AND p.paper_runs IS NOT NULL) AS mixedPaper,
       (SELECT d.original_filename FROM documents d WHERE d.job_id = j.id AND j.status <> 'completed' ORDER BY d.id LIMIT 1) AS document_name,
       (SELECT p.payment_status FROM payments p WHERE p.job_id = j.id ORDER BY p.id LIMIT 1) AS payment_status
     FROM print_jobs j

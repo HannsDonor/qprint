@@ -31,6 +31,7 @@ export type QueueJob = {
   dispatch?: { state: DispatchState; error: string | null; held?: boolean; reprintPages?: number[] | null };
   manualLinked?: boolean;
   outputCheck?: boolean;
+  paperRun?: { index: number; total: number };
 };
 
 export type PrintQueueData = {

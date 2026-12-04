@@ -18,7 +18,8 @@ import QueueList from "../queue/queue-list";
 type Pickup = { jobCode: string; qrToken: string };
 type PrintQuote = {
   shopId: number; totalCents: number; revision: string; paper_size: string; color_mode: PrintColorMode; copies: number; orientation: string;
-  items: { mode: PrintColor; quantity: number; unitPriceCents: number; subtotalCents: number }[];
+  paper_sizes?: string[];
+  items: { mode: PrintColor; paper?: string; quantity: number; unitPriceCents: number; subtotalCents: number }[];
 };
 type ScannedOrder = Pickup & {
   total: string | null; shopId: number; pickupJobId: number | null; quote: PrintQuote | null; paymongoEnabled: boolean;
@@ -331,7 +332,7 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
           method: "POST", headers: { "Content-Type": "application/json" }, signal: request.signal,
           body: JSON.stringify({
             action, jobCode: order.jobCode, qrToken: order.qrToken, preset, revision: order.settingsRevision,
-            paper: form?.get("paper"), orientation: form?.get("orientation"), color: form?.get("color"),
+            paper: form?.get("paper") ?? order.settings?.paper_size, orientation: form?.get("orientation"), color: form?.get("color"),
           }),
         });
         if (!response.ok) {
@@ -384,12 +385,12 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
               <div><span>Order</span><strong>{order.jobCode}</strong></div>
               {confirmingPickup ? <div><strong>Ready for pickup</strong></div> : order.total !== null && <div><span>Total due</span><strong>{currency.format(Number(order.total))}</strong></div>}
             </div>
-            {printSettings && <p>{printSettings.paper_size} · {printColorLabels[printSettings.color_mode]} · {printSettings.orientation} · {printSettings.copies} {printSettings.copies === 1 ? "copy" : "copies"}</p>}
+            {printSettings && <p>{printSettings.paper_sizes?.join(" / ") ?? printSettings.paper_size} · {printColorLabels[printSettings.color_mode]} · {printSettings.orientation} · {printSettings.copies} {printSettings.copies === 1 ? "copy" : "copies"}</p>}
             {order.checkoutIssue && <p className="scanner-error" role="status">{order.checkoutIssue}</p>}
             {order.quote && <>
               <ul className="scanner-quote-items" aria-label="Print charges">
-                {order.quote.items.map(({ mode, quantity, unitPriceCents, subtotalCents }) => <li key={mode}>
-                  <span>{printColorLabels[mode]} · {quantity} × {currency.format(unitPriceCents / 100)}</span>
+                {order.quote.items.map(({ paper, mode, quantity, unitPriceCents, subtotalCents }) => <li key={`${paper ?? ""}-${mode}`}>
+                  <span>{paper && `${paper} · `}{printColorLabels[mode]} · {quantity} × {currency.format(unitPriceCents / 100)}</span>
                   <strong>{currency.format(subtotalCents / 100)}</strong>
                 </li>)}
               </ul>
@@ -408,9 +409,9 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
               <summary>Change print settings</summary>
               <form key={order.settingsRevision} className="scanner-payment-content" onSubmit={saveCounterSettings}>
                 <div className="scanner-fields">
-                  <label className="scanner-field">Paper<select name="paper" defaultValue={order.settings.paper_size} disabled={phase !== "ready"}>
+                  {order.settings.paper_sizes ? <p>Paper: {order.settings.paper_sizes.join(" / ")}</p> : <label className="scanner-field">Paper<select name="paper" defaultValue={order.settings.paper_size} disabled={phase !== "ready"}>
                     {printPaperSizes.map((size) => <option key={size}>{size}</option>)}
-                  </select></label>
+                  </select></label>}
                   <label className="scanner-field">Orientation<select name="orientation" defaultValue={order.settings.orientation} disabled={phase !== "ready"}>
                     <option value="portrait">Portrait</option><option value="landscape">Landscape</option>
                   </select></label>

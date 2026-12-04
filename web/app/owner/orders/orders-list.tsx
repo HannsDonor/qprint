@@ -10,6 +10,7 @@ type Order = {
   document_name: string | null; payment_status: string | null; created_at: string;
   totalPrice: number; expires_at: string | null;
   retainedFiles: { id: number; name: string }[];
+  mixedPaper: number;
 };
 
 function money(amount: number) {
@@ -127,7 +128,7 @@ export default function OrdersList({ initialOrders, manualGcash }: { initialOrde
                     {inQueue && <Link className="owner-secondary-link" href={`/owner/queue#print-order-${encodeURIComponent(order.job_code)}`}>View in queue</Link>}
                     {order.status === "ready_for_pickup" && <div className="payment-actions">
                       <button type="button" disabled={busyId !== null} onClick={() => void markCollected(order)}>Mark collected</button>
-                      {order.retainedFiles.length > 0 && <ReprintPagesForm jobId={order.id} disabled={busyId !== null} onChange={() => {
+                      {!order.mixedPaper && order.retainedFiles.length > 0 && <ReprintPagesForm jobId={order.id} disabled={busyId !== null} onChange={() => {
                         setOrders((current) => current.map((item) => item.id === order.id ? { ...item, status: "queued" } : item));
                         setNotice("Replacement pages sent to the print queue.");
                       }} />}
