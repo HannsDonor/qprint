@@ -67,7 +67,7 @@ export default function Home() {
           <div className="home-container home-hero-inner">
             <div className="home-intro">
               <h1 id="home-title">Print documents</h1>
-              <p>Upload your PDFs, then use your order QR to pay at any participating shop.</p>
+              <p>Upload a PDF, Word document, JPG, or PNG, then use your order QR to pay at any participating shop.</p>
               <Link href="/order" className="home-button home-button-secondary home-upload">Upload files <HomeUploadStatus /></Link>
             </div>
 

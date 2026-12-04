@@ -61,8 +61,8 @@ function QueueLine({ id, marker, title, description, status, print, current = fa
   </>;
 
   return <li id={id} className="print-lane-row" aria-current={current ? "true" : undefined} data-next={next || undefined} data-selected={selected || undefined}>
-    {current && printed !== null && total !== null && total > 0 && (
-      <span className="print-lane-progress-fill" aria-hidden="true" style={{ width: `${Math.min(100, printed / total * 100)}%` }} />
+    {current && total !== null && total > 0 && (
+      <span className="print-lane-progress-fill" aria-hidden="true" style={{ width: `${Math.min(100, (printed ?? 0) / total * 100)}%` }} />
     )}
     {onSelect ? <button
       type="button"
@@ -174,6 +174,7 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
   const list = useRef<HTMLOListElement>(null);
   const previousPositions = useRef(new Map<HTMLElement, number>());
+  const previousNow = useRef<HTMLElement | null>(null);
   const details = useRef<HTMLElement>(null);
   const refreshSoon = () => setRevision((value) => value + 1);
   const selectedJob = data.queue.find((job) => job.job_code === selectedCode);
@@ -200,20 +201,40 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
   useLayoutEffect(() => {
     const queue = list.current;
     const positions = new Map<HTMLElement, number>();
+    const now = queue?.querySelector<HTMLElement>(':scope > [aria-current="true"]') ?? null;
+    const promoted = now !== null && now !== previousNow.current && previousPositions.current.has(now);
+    const previousFirst = previousPositions.current.keys().next().value;
     const shouldMove = queue?.scrollTop === 0 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     for (const row of Array.from(queue?.children ?? [])) {
       if (!(row instanceof HTMLElement)) continue;
       const top = row.offsetTop;
       positions.set(row, top);
       const previousTop = previousPositions.current.get(row);
-      if (shouldMove && previousTop !== undefined && previousTop !== top) {
+      if (!shouldMove || previousTop === undefined) continue;
+      const distance = previousTop - top;
+      if (promoted && row === now) {
         row.animate(
-          [{ transform: `translateY(${previousTop - top}px)` }, { transform: "translateY(0)" }],
+          [{ transform: `translateY(${distance || 14}px)` }, { transform: "translateY(0)" }],
+          { delay: 80, duration: 440, easing: "cubic-bezier(.2, .7, .25, 1)", fill: "backwards" },
+        );
+      } else if (promoted && row === previousFirst && distance < 0) {
+        // Clear the top row before the new job slides through its space.
+        const start = `translateY(${distance}px)`;
+        row.animate([
+          { transform: start, opacity: 1 },
+          { transform: start, opacity: 0, offset: .15 },
+          { transform: "translateY(0)", opacity: 0, offset: .65 },
+          { transform: "translateY(0)", opacity: 1 },
+        ], { duration: 520 });
+      } else if (distance) {
+        row.animate(
+          [{ transform: `translateY(${distance}px)` }, { transform: "translateY(0)" }],
           { duration: 260, easing: "cubic-bezier(.2, .75, .25, 1)" },
         );
       }
     }
     previousPositions.current = positions;
+    previousNow.current = now;
   });
 
   useEffect(() => {

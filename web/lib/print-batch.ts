@@ -1,4 +1,4 @@
-export type BatchOrder = { id: number; paper: string; color: string; orientation: string };
+export type BatchOrder = { id: number; paper: string };
 export const printBatchLookahead = 12;
 const maxBatchSize = 4;
 
@@ -16,7 +16,7 @@ export function planPrintBatch<T extends BatchOrder>(waiting: T[], reserved: num
   const first = waiting[0];
   if (!first) return [];
   return waiting.slice(0, printBatchLookahead).filter((job) =>
-    paperSize(job.paper) === paperSize(first.paper) && job.color === first.color && job.orientation === first.orientation,
+    paperSize(job.paper) === paperSize(first.paper),
   ).slice(0, maxBatchSize);
 }
 

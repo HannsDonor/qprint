@@ -1,6 +1,6 @@
 # QPrint
 
-QPrint lets customers upload PDFs and use one order QR at any participating print shop. The shop directory lists open shops and starting prices.
+QPrint lets customers upload PDFs, Word (.docx), JPG, or PNG files and use one order QR at any participating print shop. The shop directory lists open shops and starting prices.
 
 ## Local setup
 
@@ -14,6 +14,8 @@ npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000). Start a customer order at [http://localhost:3000/order](http://localhost:3000/order).
+
+JPG and PNG files become one printable page each. Customers can choose the sheet size and check how the image fits in the preview. Word uploads are converted to PDF by LibreOffice on the server before checkout, so customers can verify the resulting page breaks and fonts. On Windows, QPrint uses LibreOffice's default Program Files installation. On Linux, make `soffice` available on the server's path. Set `QPRINT_LIBREOFFICE_PATH` in `.env.local` for a different installation. If LibreOffice is unavailable, customers can upload a PDF instead. Keep LibreOffice updated and run public deployments under a restricted account.
 
 In Laragon, start MySQL. Run [Enable-QPrint-Laragon.cmd](scripts/Enable-QPrint-Laragon.cmd) once to set up quiet startup when Laragon opens. To start the site and open it directly, double-click [Open-QPrint.vbs](scripts/Open-QPrint.vbs). It opens the browser once QPrint is listening at [http://127.0.0.1:3000](http://127.0.0.1:3000). Startup logs are in `storage/setup/qprint-startup.log`.
 
@@ -69,7 +71,7 @@ Apply [migration 007](migrations/007_counter_printer_automation.sql) after migra
 
 **Print next** sends one paid order. With auto-print enabled, the reader continues to the next paid order after a preparation failure. If a job might already have reached Windows, the queue waits for staff to check the output. Apply [migration 009](migrations/009_print_order_hold.sql) to enable **Put on hold** and continue with other orders when the printer is idle. On a local Windows setup, start MySQL and run [Apply-QPrintQueueMigration.cmd](scripts/Apply-QPrintQueueMigration.cmd). Staff can return to the held order to retry it or mark it ready after checking the prints.
 
-[Migration 010](migrations/010_print_shop_automation.sql) enables printer selection, matching print batches, and restart recovery. The local migration launcher includes it. Restart the Windows reader after updating it. Auto-print starts each batch with the oldest waiting order and can include up to four orders with matching settings. Each order goes to Windows as its own print job. When the next batch uses a different paper size, load it and confirm the paper in **Printing queue**. After a reader restart, QPrint resumes attempts that were still preparing and flags attempts that may have reached Windows for review.
+[Migration 010](migrations/010_print_shop_automation.sql) enables printer selection, matching print batches, and restart recovery. The local migration launcher includes it. Restart the Windows reader after updating it. Auto-print starts each batch with the oldest waiting order and can include up to four nearby orders using the same paper size. Each order goes to Windows as its own print job with its own print settings. When the next batch uses a different paper size, load it and confirm the paper in **Printing queue**. After a reader restart, QPrint resumes attempts that were still preparing and flags attempts that may have reached Windows for review.
 
 The owner dashboard shows the day's cash and QR payments, plus the orders waiting to print or ready for pickup. The payment totals use Philippine time.
 

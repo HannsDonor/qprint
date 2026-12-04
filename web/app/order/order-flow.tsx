@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, U
 import { bytesPerMB, maxOrderFiles, maxOrderUploadMB, maxPdfFileMB, printPaperSizes, readPrintPageLayouts, type PrintOrientation, type PrintPageLayout } from "@/lib/print-pdf";
 import { formatPages, oppositePrintColor, pageNumbers, printColorLabels, printColors, type PrintColor, type PrintColorMode } from "@/lib/print-colors";
 import type { OrderResult } from "./order-confirmation";
+import { acceptedUploadTypes, preparePrintUpload, uploadExtension } from "./prepare-upload";
 import { usePdfColorDetection } from "./use-pdf-color-detection";
 
 const PageColorPicker = dynamic(() => import("./page-color-picker"));
@@ -16,16 +17,10 @@ const OrderConfirmation = dynamic(() => import("./order-confirmation"), {
 });
 
 type PageRange = { start: number; end: number };
-type DocumentItem = { file: File; pageCount: number; pageRanges: PageRange[]; previewUrl: string; pageLayouts: PrintPageLayout[] };
+type DocumentItem = { source: File; file: File; pageCount: number; pageRanges: PageRange[]; previewUrl: string; pageLayouts: PrintPageLayout[] };
 type PageOverrides = Record<string, Record<number, PrintColor>>;
 const printModes = ["automatic", ...printColors] as const;
 type PrintMode = typeof printModes[number];
-const acceptedFileTypes = ".pdf,application/pdf";
-
-function extensionOf(name: string) {
-  return name.slice(name.lastIndexOf(".")).toLowerCase();
-}
-
 function selectedPages(ranges: PageRange[]) {
   return ranges.reduce((total, range) => total + range.end - range.start + 1, 0);
 }
@@ -84,13 +79,13 @@ export default function OrderFlow() {
   </p> : null;
   const layouts = useMemo(() => selectedPagesByFile.flatMap((pages, index) =>
     pages.flatMap((page) => files[index].pageLayouts?.[page - 1] ?? [])), [files, selectedPagesByFile]);
-  const selectedPaperSizes = new Set(layouts.map(({ paper }) => paper));
-  const detectedPaper = selectedPaperSizes.size === 1 ? layouts[0].paper : null;
+  const selectedPaperSizes = new Set(layouts.flatMap(({ paper }) => paper ?? []));
+  const detectedPaper = selectedPaperSizes.size === 1 ? selectedPaperSizes.values().next().value : null;
   const paper = paperChoice ?? detectedPaper ?? "A4";
   const orientations = layouts.flatMap(({ orientation }) => orientation ?? []);
   const detectedOrientation = orientations.every((item) => item === orientations[0]) ? orientations[0] : undefined;
   const orientation = orientationChoice ?? detectedOrientation ?? "portrait";
-  const paperNote = detectedPaper ? `PDF pages use ${detectedPaper}.`
+  const paperNote = detectedPaper ? `Document pages use ${detectedPaper}.`
     : selectedPaperSizes.size > 1 ? "The selected pages use different sizes. Choose one paper size for this order."
     : "Choose the paper size for the selected pages.";
   const alternative: PrintOrientation = orientation === "portrait" ? "landscape" : "portrait";
@@ -142,37 +137,48 @@ export default function OrderFlow() {
     setError("");
     setIsReading(true);
     const accepted: DocumentItem[] = [];
-    let totalBytes = files.reduce((sum, item) => sum + item.file.size, 0);
-    for (const file of Array.from(incoming)) {
-      if ([...files, ...accepted].some((item) => item.file.name === file.name && item.file.size === file.size)) continue;
+    let totalBytes = files.reduce((sum, item) => sum + item.source.size, 0);
+    let preparedBytes = files.reduce((sum, item) => sum + item.file.size, 0);
+    for (const source of Array.from(incoming)) {
+      if ([...files, ...accepted].some((item) => item.source.name === source.name && item.source.size === source.size)) continue;
       if (files.length + accepted.length >= maxOrderFiles) {
-        setError(`You can upload up to ${maxOrderFiles} PDFs per order.`);
+        setError(`You can upload up to ${maxOrderFiles} files per order.`);
         break;
       }
-      const extension = extensionOf(file.name);
-      if (extension !== ".pdf") {
-        setError(`${file.name} cannot be printed. Export it as a PDF and upload it again.`);
+      const extension = uploadExtension(source.name);
+      if (!extension) {
+        setError(`${source.name} cannot be opened. Choose a PDF, Word (.docx), JPG, or PNG file.`);
         continue;
       }
-      if (file.size < 1 || file.size > maxPdfFileMB * bytesPerMB) {
-        setError(`${file.name} must be between 1 byte and ${maxPdfFileMB} MB.`);
+      if (source.size < 1 || source.size > maxPdfFileMB * bytesPerMB) {
+        setError(`${source.name} must be between 1 byte and ${maxPdfFileMB} MB.`);
         continue;
       }
-      if (totalBytes + file.size > maxOrderUploadMB * bytesPerMB) {
+      if (totalBytes + source.size > maxOrderUploadMB * bytesPerMB) {
         setError(`The total upload limit for an order is ${maxOrderUploadMB} MB.`);
         continue;
       }
       try {
+        const file = await preparePrintUpload(source, extension);
+        if (file.size < 1 || file.size > maxPdfFileMB * bytesPerMB || preparedBytes + file.size > maxOrderUploadMB * bytesPerMB) {
+          throw new Error("The prepared pages are too large. Use a smaller file or split the order.");
+        }
         const [{ PDFDocument }, bytes] = await Promise.all([import("pdf-lib"), file.arrayBuffer()]);
-        const parsed = await PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: true });
+        const parsed = await PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: true }).catch(() => {
+          throw new Error("The print pages could not be opened. The file may be damaged or password-protected.");
+        });
         const pageCount = parsed.getPageCount();
-        if (!pageCount) throw new Error("This PDF has no pages.");
+        if (!pageCount) throw new Error("This file has no pages to print.");
         const pageLayouts = await readPrintPageLayouts(parsed);
+        if (extension !== ".pdf" && extension !== ".docx") {
+          pageLayouts.forEach((layout) => { layout.paper = null; });
+        }
         const previewUrl = URL.createObjectURL(file);
-        accepted.push({ file, pageCount, pageRanges: [{ start: 1, end: pageCount }], previewUrl, pageLayouts });
-        totalBytes += file.size;
-      } catch {
-        setError(`${file.name} could not be opened. It may be damaged or password-protected.`);
+        accepted.push({ source, file, pageCount, pageRanges: [{ start: 1, end: pageCount }], previewUrl, pageLayouts });
+        totalBytes += source.size;
+        preparedBytes += file.size;
+      } catch (failure) {
+        setError(`${source.name} · ${failure instanceof Error ? failure.message : "This file could not be prepared."}`);
       }
     }
     setFiles((current) => [...current, ...accepted]);
@@ -328,28 +334,28 @@ export default function OrderFlow() {
                 setIsDragging(false);
                 void addFiles(event.dataTransfer.files);
               }}>
-              <input ref={fileInput} type="file" accept={acceptedFileTypes} multiple hidden onChange={(event) => void addFiles(event.target.files)} />
+              <input ref={fileInput} type="file" accept={acceptedUploadTypes} multiple hidden onChange={(event) => void addFiles(event.target.files)} />
               <span className="upload-icon"><Upload size={22} aria-hidden="true" /></span>
               <strong aria-live="polite">{isReading ? "Checking your files…" : isDragging ? "Drop to upload" : "Drop files here"}</strong>
               <button className="flow-button" type="button" disabled={isReading} onClick={() => fileInput.current?.click()}>Browse files</button>
-              <small>Up to {maxOrderFiles} PDFs · {maxPdfFileMB} MB per PDF, {maxOrderUploadMB} MB total</small>
+              <small>PDF, Word (.docx), JPG, PNG · Up to {maxOrderFiles} files, {maxPdfFileMB} MB each, {maxOrderUploadMB} MB total</small>
             </div>
             {files.length > 0 && <div className="uploaded-files">
-              {files.map((item, index) => <div className="uploaded-file" key={`${item.file.name}-${item.file.size}`}>
+              {files.map((item, index) => <div className="uploaded-file" key={item.previewUrl}>
                 <div className="uploaded-file-main">
                   <div className="uploaded-file-top">
-                    <div className="uploaded-file-info"><strong title={item.file.name}>{item.file.name}</strong><small>{(item.file.size / bytesPerMB).toFixed(2)} MB · {item.pageCount} {item.pageCount === 1 ? "page" : "pages"} · {selectedPages(item.pageRanges)} selected</small></div>
+                    <div className="uploaded-file-info"><strong title={item.source.name}>{item.source.name}</strong><small>{(item.source.size / bytesPerMB).toFixed(2)} MB · {item.pageCount} {item.pageCount === 1 ? "page" : "pages"} · {selectedPages(item.pageRanges)} selected</small></div>
                     <div className="uploaded-file-actions">
-                      <button type="button" className="preview-file-button" aria-haspopup="dialog" aria-label={`Preview ${item.file.name}`} onClick={() => previewFile(item)}>Preview</button>
-                      <button type="button" className="remove-file-button" aria-label={`Remove ${item.file.name}`} onClick={() => removeFile(item)}><X size={16} aria-hidden="true" /></button>
+                      <button type="button" className="preview-file-button" aria-haspopup="dialog" aria-label={`Preview ${item.source.name}`} onClick={() => previewFile(item)}>Preview</button>
+                      <button type="button" className="remove-file-button" aria-label={`Remove ${item.source.name}`} onClick={() => removeFile(item)}><X size={16} aria-hidden="true" /></button>
                     </div>
                   </div>
                   <div className="page-range-editor">
                     <span className="page-range-label">Print pages</span>
                     {item.pageRanges.map((range, rangeIndex) => <span className="page-range-row" key={`${index}-${rangeIndex}`}>
-                      <input type="number" min="1" max={item.pageCount} inputMode="numeric" value={range.start} aria-label={`Start page for range ${rangeIndex + 1} of ${item.file.name}`} onFocus={(event) => event.currentTarget.select()} onChange={(event) => updatePageRange(index, rangeIndex, "start", Number(event.target.value))} onBlur={() => clampPageRange(index, rangeIndex, "start")} />
+                      <input type="number" min="1" max={item.pageCount} inputMode="numeric" value={range.start} aria-label={`Start page for range ${rangeIndex + 1} of ${item.source.name}`} onFocus={(event) => event.currentTarget.select()} onChange={(event) => updatePageRange(index, rangeIndex, "start", Number(event.target.value))} onBlur={() => clampPageRange(index, rangeIndex, "start")} />
                       <span className="range-sep">–</span>
-                      <input type="number" min="1" max={item.pageCount} inputMode="numeric" value={range.end} aria-label={`End page for range ${rangeIndex + 1} of ${item.file.name}`} onFocus={(event) => event.currentTarget.select()} onChange={(event) => updatePageRange(index, rangeIndex, "end", Number(event.target.value))} onBlur={() => clampPageRange(index, rangeIndex, "end")} />
+                      <input type="number" min="1" max={item.pageCount} inputMode="numeric" value={range.end} aria-label={`End page for range ${rangeIndex + 1} of ${item.source.name}`} onFocus={(event) => event.currentTarget.select()} onChange={(event) => updatePageRange(index, rangeIndex, "end", Number(event.target.value))} onBlur={() => clampPageRange(index, rangeIndex, "end")} />
                       {item.pageRanges.length > 1 && <button type="button" onClick={() => removePageRange(index, rangeIndex)} aria-label={`Remove page range ${rangeIndex + 1}`}>×</button>}
                     </span>)}
                     {item.pageCount > 1 && <button type="button" className="add-page-range" disabled={(item.pageRanges.at(-1)?.end ?? 0) >= item.pageCount} title="To add another range, shorten the previous one" onClick={() => addPageRange(index)}>+ Add range</button>}
@@ -366,7 +372,7 @@ export default function OrderFlow() {
               onCancel={(event) => { event.preventDefault(); closePreview(); }}
             >
               <header className="document-preview-header">
-                <h2 id="document-preview-title" title={previewDocument.file.name}>{previewDocument.file.name}</h2>
+                <h2 id="document-preview-title" title={previewDocument.source.name}>{previewDocument.source.name}</h2>
                 <div className="document-preview-controls">
                   <div className="preview-page-nav">
                     {previewDocument.pageCount > 1 && <button type="button" disabled={previewPage <= 1} onClick={() => setPreviewPage((page) => Math.max(1, page - 1))} aria-label="Previous page"><ChevronLeft size={20} aria-hidden="true" /></button>}
@@ -384,7 +390,7 @@ export default function OrderFlow() {
               </header>
               <iframe
                 key={previewPage}
-                title={`Preview of ${previewDocument.file.name}`}
+                title={`Preview of ${previewDocument.source.name}`}
                 src={`${previewDocument.previewUrl}#page=${previewPage}&view=FitH&toolbar=0&navpanes=0`}
               />
           </dialog>}
@@ -431,7 +437,7 @@ export default function OrderFlow() {
                 {Object.values(pageOverrides).some((pages) => Object.keys(pages).length > 0) && <button className="flow-button page-color-reset"
                   type="button" onClick={() => { setPageOverrides({}); setError(""); }}>Use {automatic ? "detected colors" : "default settings"}</button>}
                 {showPageColors && files.map((item, index) => <PageColorPicker key={item.previewUrl}
-                  name={item.file.name} pages={selectedPagesByFile[index]} defaultColor={defaultColor}
+                  name={item.source.name} pages={selectedPagesByFile[index]} defaultColor={defaultColor}
                   pageColors={pagePrintColors[item.previewUrl]} initiallyOpen={files.length === 1}
                   onChange={(pages, mode) => markPageColor(item, pages, mode)}
                   onPreview={() => previewFile(item, selectedPagesByFile[index][0])} />)}
@@ -449,7 +455,7 @@ export default function OrderFlow() {
                 const exceptions = defaultColor === "colored"
                   ? selectedPagesByFile[index].filter((page) => !colored.includes(page)) : colored;
                 return <div className="review-file" key={item.previewUrl}>
-                  <span title={item.file.name}>{item.file.name}</span>
+                  <span title={item.source.name}>{item.source.name}</span>
                   <strong>{describePages(item)}{!checkingColors && orderColor === "mixed" && <small className="review-color-pages">
                     {exceptions.length ? `${printColorLabels[otherColor]} pages ${formatPages(exceptions)}` : `All ${printColorLabels[defaultColor].toLowerCase()}`}
                   </small>}</strong>
@@ -469,7 +475,7 @@ export default function OrderFlow() {
             <div className="card-heading">
               <h2 ref={stepHeading} tabIndex={-1}>Order QR</h2>
             </div>
-            <OrderConfirmation order={orderResult} files={files.map(({ file }) => file)} />
+            <OrderConfirmation order={orderResult} files={files.map(({ source }) => source)} />
             {validCopies && <PrintEstimates paper={paper} pages={counts} copies={copies} />}
           </>}
 
