@@ -5,6 +5,20 @@ import { emptyShopHours, shopDays, type ShopDay, type ShopHours } from "@/lib/sh
 
 export const missingSettingsColumn = (failure: unknown) => (failure as { code?: string }).code === "ER_BAD_FIELD_ERROR";
 
+export async function readShopPrioritySettings(connection: Pick<Pool, "query">, shopIds: number[], lock = false) {
+  const settings = new Map<number, { enabled: boolean; feeCents: number }>();
+  if (!shopIds.length) return settings;
+  try {
+    const [rows] = await connection.query<(RowDataPacket & { shop_id: number; is_enabled: number; priority_fee: string })[]>(
+      `SELECT shop_id, is_enabled, priority_fee FROM shop_priority_settings WHERE shop_id IN (?)${lock ? " FOR UPDATE" : ""}`, [shopIds],
+    );
+    for (const row of rows) settings.set(row.shop_id, { enabled: Boolean(row.is_enabled), feeCents: Math.round(Number(row.priority_fee) * 100) });
+  } catch (failure) {
+    if ((failure as { code?: string }).code !== "ER_NO_SUCH_TABLE") throw failure;
+  }
+  return settings;
+}
+
 export async function readShopHours(connection: Pick<Pool, "query">, shopIds: number[]) {
   const schedules = new Map<number, ShopHours>();
   if (!shopIds.length) return schedules;

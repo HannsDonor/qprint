@@ -11,6 +11,8 @@ type PickupOrder = RowDataPacket & {
   job_code: string;
   qr_token_hash: string;
   status: string;
+  print_type: "standard" | "priority";
+  priority_fee: string;
   shop_id: number | null;
   total_price: string;
   expires_at: Date | null;

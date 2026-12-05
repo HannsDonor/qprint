@@ -13,9 +13,12 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   const hours = parseShopHours(body?.hours);
   const presets = parsePrintPresets(body?.presets);
-  if (body?.section !== "hours" && body?.section !== "presets") return NextResponse.json({ error: "Choose the settings to save." }, { status: 400 });
+  if (body?.section !== "hours" && body?.section !== "presets" && body?.section !== "priority") return NextResponse.json({ error: "Choose the settings to save." }, { status: 400 });
   if (body.section === "hours" && body.hours !== null && !hours) return NextResponse.json({ error: "Enter different opening and closing times for each open day." }, { status: 400 });
   if (body.section === "presets" && !presets) return NextResponse.json({ error: "Enter valid print settings and a different name for each preset." }, { status: 400 });
+  if (body.section === "priority" && (typeof body.enabled !== "boolean" || typeof body.fee !== "string" || !/^\d{1,8}(?:\.\d{1,2})?$/.test(body.fee))) {
+    return NextResponse.json({ error: "Enter a priority fee of zero or more with up to two decimal places." }, { status: 400 });
+  }
   try {
     return await printTransaction(async (connection) => {
       const [[shop]] = await connection.query<(RowDataPacket & { id: number })[]>(
@@ -24,6 +27,9 @@ export async function POST(request: Request) {
       if (!shop) return NextResponse.json({ error: "Shop not found." }, { status: 404 });
       if (body.section === "presets") {
         await connection.execute("UPDATE shops SET print_presets = ? WHERE id = ?", [JSON.stringify(presets), shop.id]);
+      } else if (body.section === "priority") {
+        await connection.execute(`INSERT INTO shop_priority_settings (shop_id, is_enabled, priority_fee) VALUES (?, ?, ?)
+          ON DUPLICATE KEY UPDATE is_enabled = ?, priority_fee = ?`, [shop.id, body.enabled, body.fee, body.enabled, body.fee]);
       } else {
         await connection.execute("DELETE FROM shop_hours WHERE shop_id = ?", [shop.id]);
         if (hours) {

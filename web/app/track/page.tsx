@@ -12,7 +12,7 @@ type Order = {
   jobCode: string; shopName: string | null; total: string | null; status: string; notice: string | null;
   ordersAhead: number | null; reprintUntil: string | null; expiresAt: string | null;
   pickupAlertKey: string | null; trackingExpiresAt: string;
-  editable: boolean;
+  editable: boolean; priority: boolean;
 };
 const statusMessages: Record<string, string> = {
   awaiting_payment: "Awaiting payment",
@@ -110,6 +110,7 @@ function TrackedOrder({ hash }: { hash: string }) {
       <section className="order-main-card track-card">
         <h1>{order ? `Order ${order.jobCode}` : "Track your order"}</h1>
         {order?.shopName && <p>{order.shopName}</p>}
+        {order?.priority && <p><strong className="order-priority-label">Priority printing</strong></p>}
         {error && <p className="inline-error" role="alert">{error}{order && " Showing the last update."}</p>}
         {(!error || order) && <strong className="track-status" role="status">{order ? trackingMessage(order) : "Loading order…"}</strong>}
         {order?.notice && <p role="status">{order.notice}</p>}
@@ -117,7 +118,7 @@ function TrackedOrder({ hash }: { hash: string }) {
           <QRCodeSVG value={JSON.stringify({ jobCode: order.jobCode, qrToken: result.token })} size={160} marginSize={4} title="Order QR" />
           {order.status === "ready_for_pickup" ? <p>Show this QR at the counter to collect your prints.</p> : order.total !== null
             ? <p>Show this QR at the counter. {money.format(Number(order.total))} due at the shop.</p>
-            : <p>Show this QR at any participating QPrint shop. The counter will show that shop&apos;s total before you pay.</p>}
+            : <p>{order.priority ? "Show this QR at a shop that offers priority printing." : "Show this QR at any participating QPrint shop."} The counter will show the total before you pay.</p>}
           {order.status === "awaiting_payment" && order.expiresAt && <p>Pay by {pickupTime.format(new Date(order.expiresAt))}.</p>}
         </div>}
         {result && order?.editable && <EditOrder jobCode={order.jobCode} qrToken={result.token} />}

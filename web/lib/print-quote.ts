@@ -2,9 +2,9 @@ import "server-only";
 import type { Pool, RowDataPacket } from "mysql2/promise";
 import { printColorLabels, printColors, type PrintColor } from "@/lib/print-colors";
 import { readOrderPrintSettings } from "@/lib/order-print-settings";
-import { countRunColors, paperRatePriority } from "@/lib/paper-runs";
+import { countPrintSheets, paperRatePriority } from "@/lib/paper-runs";
 import { nextOpeningMessage, shopAvailability } from "@/lib/shop-hours";
-import { readShopHours } from "@/lib/shop-print-settings";
+import { readShopHours, readShopPrioritySettings } from "@/lib/shop-print-settings";
 
 export class PrintQuoteError extends Error {}
 export class QuoteChangedError extends PrintQuoteError {
@@ -32,6 +32,12 @@ export async function quotePrintOrder(connection: Pick<Pool, "query">, jobId: nu
   const order = await readOrderPrintSettings(connection, jobId);
   if (!order) throw new PrintQuoteError("This order is missing its print settings or files. Ask the customer to start another order.");
   const { settings, documents, revision, paperRuns } = order;
+  let priorityFeeCents = 0;
+  if (order.priority) {
+    const priority = (await readShopPrioritySettings(connection, [shopId], lock)).get(shopId);
+    if (!priority?.enabled) throw new PrintQuoteError("This shop doesn’t offer priority printing. Use this QR at a shop that offers it.");
+    priorityFeeCents = priority.feeCents;
+  }
   const now = new Date();
   if (!documents.length || documents.some((document) => document.deleted_at || (document.expires_at && document.expires_at <= now))) {
     throw new PrintQuoteError("This order’s files have expired or are unavailable. Ask the customer to upload them again.");
@@ -58,8 +64,8 @@ export async function quotePrintOrder(connection: Pick<Pool, "query">, jobId: nu
   }
 
   const groups = paperRuns.length
-    ? paperRuns.map((run) => ({ paper: run.paper, pages: countRunColors(run, orderedColors) }))
-    : [{ paper: settings.paper_size, pages }];
+    ? countPrintSheets(paperRuns, orderedColors, settings.copies)
+    : [{ paper: settings.paper_size, pages: { black_white: pages.black_white * settings.copies, colored: pages.colored * settings.copies } }];
   const papers = [...new Set(groups.flatMap(({ paper }) => paper === "Letter" || paper === "Short" ? ["Letter", "Short"] : [paper]))];
   const [prices] = await connection.query<(RowDataPacket & {
     service_id: number; service_name: string; price_id: number; color_mode: PrintColor; price: string; paper_size: string | null;
@@ -74,13 +80,13 @@ export async function quotePrintOrder(connection: Pick<Pool, "query">, jobId: nu
     const price = prices.filter((row) => row.color_mode === mode && paperRatePriority(paper, row.paper_size) < 3)
       .sort((a, b) => paperRatePriority(paper, a.paper_size) - paperRatePriority(paper, b.paper_size))[0];
     if (!price) throw new PrintQuoteError(`This shop has no rate for ${paper} ${printColorLabels[mode].toLowerCase()} printing. The same QR can be used at another QPrint shop.`);
-    const quantity = groupPages[mode] * settings.copies;
+    const quantity = groupPages[mode];
     const unitPriceCents = Math.round(Number(price.price) * 100);
     return { price, mode, paper: paperRuns.length ? paper : undefined, quantity, unitPriceCents, subtotalCents: quantity * unitPriceCents };
   }));
-  const totalCents = items.reduce((sum, item) => sum + item.subtotalCents, 0);
+  const totalCents = items.reduce((sum, item) => sum + item.subtotalCents, priorityFeeCents);
   if (!Number.isSafeInteger(totalCents) || totalCents < 1 || totalCents > 9_999_999_999) {
     throw new PrintQuoteError("The order amount is outside the supported range.");
   }
-  return { items, totalCents, settings, revision };
+  return { items, totalCents, priorityFeeCents, settings, revision };
 }

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2";
 import { findOwnerShop } from "@/lib/owner-data";
-import { awaitingSpoolerUpdate, blocksAutoPrint, busyDispatchStates, effectivePrintState, newAttemptId, nextPaidBatch, nextPaidPrint, printDocuments, printerCanAccept, printTransaction, readCurrentPaperRun, readPrintAutomation, requiredPaperChange, type DispatchRow } from "@/lib/print-dispatch";
+import { awaitingSpoolerUpdate, blocksAutoPrint, busyDispatchStates, canceledBeforeSending, effectivePrintState, newAttemptId, nextPaidBatch, nextPaidPrint, printDispatchBusy, printDocuments, printerCanAccept, printTransaction, readCurrentPaperRun, readPrintAutomation, requiredPaperChange, type DispatchRow } from "@/lib/print-dispatch";
+import { canCancelPrint } from "@/lib/print-queue";
 import { paperSize } from "@/lib/print-batch";
 import { pageRangeTextLimit, parseColorPages, type PrintRange } from "@/lib/print-colors";
 import { printPaperSizes } from "@/lib/print-pdf";
@@ -30,6 +31,9 @@ export async function POST(request: Request) {
   if (!["auto", "test", "paper"].includes(command) && (!Number.isSafeInteger(jobId) || jobId < 1 || !["next", "retry", "cancel", "hold"].includes(command))) {
     return NextResponse.json({ error: "Choose a paid order to print." }, { status: 400 });
   }
+  if (command === "cancel" && (typeof body.attemptId !== "string" || !/^[a-f\d]{32}$/.test(body.attemptId))) {
+    return NextResponse.json({ error: "Refresh the queue and choose the print attempt to cancel." }, { status: 400 });
+  }
 
   try {
     const shop = await findOwnerShop(session.userId);
@@ -55,7 +59,7 @@ export async function POST(request: Request) {
         }
         if (!printerCanAccept(printer)) return reject("Wait until the printer is connected and idle.");
         const test = await readPrinterTest(shop.shopId, connection);
-        if (dispatches.some((row) => busyDispatchStates.includes(effectivePrintState(row)))
+        if (dispatches.some(printDispatchBusy)
           || (test && busyDispatchStates.includes(printerTestStatus(test)))
           || awaitingSpoolerUpdate(test ? [...dispatches, test] : dispatches, lastSeen)) {
           return reject("Wait for the current print request before changing paper.");
@@ -66,7 +70,7 @@ export async function POST(request: Request) {
       }
       if (command === "test") {
         if (!printer?.canTestPrint || !printerCanAccept(printer)) return reject("Connect the updated reader and wait for the printer to be idle.");
-        if (dispatches.some((row) => busyDispatchStates.includes(effectivePrintState(row)))) return reject("Wait for the current print request before sending a test page.");
+        if (dispatches.some(printDispatchBusy)) return reject("Wait for the current print request before sending a test page.");
         const test = await readPrinterTest(shop.shopId, connection);
         if (test === undefined) return reject("Apply the printer test migration first.");
         if (test && busyDispatchStates.includes(printerTestStatus(test))) return NextResponse.json({ ok: true });
@@ -85,21 +89,34 @@ export async function POST(request: Request) {
           WHERE id = ? AND shop_id = ? AND paid_at IS NOT NULL AND status IN ('queued', 'printing') FOR UPDATE`, [jobId, shop.shopId]);
         if (!job) return reject("This order is no longer in the paid queue.");
         if (current.held_ms) return NextResponse.json({ ok: true });
+        if (current.cancellation === "requested") return reject("Wait for the printer to respond to the cancellation.");
         if (!blocksAutoPrint(current)) return reject("Only jobs waiting for a print check can be put on hold.");
         await connection.execute("UPDATE shop_print_dispatches SET held_ms = ? WHERE job_id = ? AND shop_id = ?", [Date.now(), jobId, shop.shopId]);
         return NextResponse.json({ ok: true });
       }
       if (command === "cancel") {
-        if (!current || !["requested", "preparing"].includes(current.state)) return reject("The printer may have received this job already. Check Windows first.");
-        await connection.execute(`UPDATE shop_print_dispatches SET state = 'failed', lease = NULL, updated_ms = ?, error = 'Print request canceled before sending.'
-          WHERE job_id = ? AND shop_id = ?`, [Date.now(), jobId, shop.shopId]);
-        return NextResponse.json({ ok: true });
+        const [[job]] = await connection.query<(RowDataPacket & { id: number })[]>(`SELECT id FROM print_jobs
+          WHERE id = ? AND shop_id = ? AND paid_at IS NOT NULL AND status IN ('queued', 'printing') FOR UPDATE`, [jobId, shop.shopId]);
+        if (!job || !current || body.attemptId !== current.attempt_id) return reject("This print attempt changed. Check the queue and try again.");
+        const cancellation = current.cancellation ?? (current.error === canceledBeforeSending ? "canceled" : undefined);
+        if (cancellation === "requested" || cancellation === "canceled") return NextResponse.json({ ok: true, cancellation });
+        if (!canCancelPrint({ attemptId: current.attempt_id, state: current.state, cancellation: current.cancellation }, printer)) {
+          return reject("This print can no longer be canceled from QPrint. Check the printed pages.");
+        }
+        if (current.state === "requested" || current.state === "preparing") {
+          await connection.execute(`UPDATE shop_print_dispatches SET state = 'failed', lease = NULL, updated_ms = ?, error = ?
+            WHERE job_id = ?`, [Date.now(), canceledBeforeSending, jobId]);
+          return NextResponse.json({ ok: true, cancellation: "canceled" });
+        }
+        await connection.execute("UPDATE shop_print_dispatches SET cancellation = 'requested' WHERE job_id = ?", [jobId]);
+        return NextResponse.json({ ok: true, cancellation: "requested" });
       }
       if (!printerCanAccept(printer)) return reject("Connect the print-enabled reader and wait until the Windows queue is clear.");
-      if (current && busyDispatchStates.includes(effectivePrintState(current))) {
+      if (current?.cancellation === "requested") return reject("Wait for the printer to respond to the cancellation.");
+      if (current && printDispatchBusy(current)) {
         return partial ? reject("This order already has a print request.") : NextResponse.json({ ok: true });
       }
-      if (dispatches.some((row) => busyDispatchStates.includes(effectivePrintState(row)))) return reject("Another job is being sent to the printer.");
+      if (dispatches.some(printDispatchBusy)) return reject("Another job is being sent to the printer.");
       if (command === "retry" && awaitingSpoolerUpdate(dispatches, lastSeen)) return reject("Wait for Windows to report on the last print attempt.");
 
       const [[job]] = await connection.query<(RowDataPacket & { id: number; color_mode: string; status: string; linked: number })[]>(`SELECT j.id, p.color_mode, j.status,
@@ -156,6 +173,7 @@ export async function POST(request: Request) {
       await connection.execute(`INSERT INTO shop_print_dispatches (job_id, shop_id, attempt_id, state, updated_ms)
         VALUES (?, ?, ?, 'requested', ?) ON DUPLICATE KEY UPDATE attempt_id = ?, lease = NULL, state = 'requested', updated_ms = ?, error = NULL`,
         [jobId, shop.shopId, attemptId, now, attemptId, now]);
+      if (current?.cancellation) await connection.execute("UPDATE shop_print_dispatches SET cancellation = NULL WHERE job_id = ?", [jobId]);
       if (reprintPages) {
         await connection.execute("UPDATE shop_print_dispatches SET reprint_pages = ? WHERE job_id = ?", [JSON.stringify(reprintPages), jobId]);
       }

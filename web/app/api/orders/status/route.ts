@@ -17,7 +17,8 @@ export async function POST(request: Request) {
   }
   try {
     const [rows] = await db.query<(RowDataPacket & {
-      id: number; job_code: string; shop_id: number | null; shop_name: string | null; qr_token_hash: string; status: string; expires_at: Date | null; created_at: Date; total_price: string; paid_at: Date | null;
+      id: number; job_code: string; shop_id: number | null; shop_name: string | null; qr_token_hash: string; status: string; print_type: "standard" | "priority";
+      expires_at: Date | null; created_at: Date; total_price: string; paid_at: Date | null;
       manual_qr_payment?: ManualQrPayment | null;
     })[]>(`SELECT j.*, s.shop_name
       FROM print_jobs j LEFT JOIN shops s ON s.id = j.shop_id WHERE j.job_code = ? LIMIT 1`, [pickup.jobCode]);
@@ -55,7 +56,7 @@ export async function POST(request: Request) {
       && !blocksManualPayment(await readPaymongoAttempt(db, order.id));
     return NextResponse.json({
       jobCode: order.job_code, shopName: order.shop_name, total: order.shop_name === null ? null : order.total_price,
-      status, notice, editable, ordersAhead, reprintUntil: reuse?.expiresAt.toISOString() ?? null,
+      status, notice, editable, ordersAhead, priority: order.print_type === "priority", reprintUntil: reuse?.expiresAt.toISOString() ?? null,
       expiresAt: order.expires_at?.toISOString() ?? null,
       pickupAlertKey: ["awaiting_payment", "paid", "queued", "printing", "on_hold"].includes(status) ? pickupPushPublicKey() : null,
       trackingExpiresAt: trackingExpiry(order).toISOString(),

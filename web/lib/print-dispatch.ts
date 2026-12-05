@@ -9,13 +9,14 @@ import { paperChangeNeeded, planPrintBatch, printBatchLookahead } from "@/lib/pr
 import { readPaperRuns, type PaperRun } from "@/lib/paper-runs";
 import { pageNumbers, printColors, type PrintColor } from "@/lib/print-colors";
 import { appendPrintPages, maxAutomaticPdfBytes, type PrintRange } from "@/lib/print-pdf";
-import type { DispatchState, PrinterView } from "@/lib/print-queue";
+import type { DispatchState, PrintCancellation, PrinterView } from "@/lib/print-queue";
 
 export type DispatchRow = RowDataPacket & {
   job_id: number; attempt_id: string; lease: string | null; state: DispatchState; updated_ms: number; error: string | null;
   held_ms?: number | null;
   reader_run_id?: string | null;
   reprint_pages?: number[] | null;
+  cancellation?: PrintCancellation | null;
 };
 
 const printAttemptTimeoutMs = 180_000;
@@ -26,10 +27,15 @@ export function effectivePrintState(row: Pick<DispatchRow, "state" | "updated_ms
   return row.state;
 }
 
+export const canceledBeforeSending = "Print canceled before sending to Windows.";
 export const busyDispatchStates: DispatchState[] = ["requested", "preparing", "sending"];
 
-export function blocksAutoPrint(row: Pick<DispatchRow, "state" | "updated_ms" | "held_ms">, now = Date.now()) {
-  return !row.held_ms && effectivePrintState(row, now) === "review";
+export function printDispatchBusy(row: Pick<DispatchRow, "state" | "updated_ms" | "cancellation">) {
+  return row.cancellation === "requested" || busyDispatchStates.includes(effectivePrintState(row));
+}
+
+export function blocksAutoPrint(row: Pick<DispatchRow, "state" | "updated_ms" | "held_ms" | "cancellation">, now = Date.now()) {
+  return !row.held_ms && row.cancellation !== "canceled" && effectivePrintState(row, now) === "review";
 }
 
 export function awaitingSpoolerUpdate(
@@ -59,6 +65,7 @@ export async function readPrintAutomation(shopId: number, connection: Pick<Pool,
 }
 
 export const currentPaperSql = "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.paper_runs, CONCAT('$[', p.paper_run_index, '].paper'))), p.paper_size)";
+export const paidQueueOrderSql = "(j.print_type = 'priority') DESC, j.paid_at ASC, j.id ASC";
 
 export async function readCurrentPaperRun(connection: Pick<Pool, "query">, jobId: number) {
   const [[settings]] = await connection.query<(RowDataPacket & { paper_runs: PaperRun[] | string | null; paper_run_index: number })[]>(
@@ -77,7 +84,8 @@ export function requiredPaperChange(loaded: string | null | undefined, job: { pa
 }
 
 export function paperRunCanBeChecked(dispatch: DispatchRow | undefined, printer: PrinterView | null, lastSeen: number) {
-  return Boolean(dispatch && (dispatch.state === "submitted" || dispatch.state === "review" || effectivePrintState(dispatch) === "review")
+  return Boolean(dispatch && dispatch.cancellation !== "requested"
+    && (dispatch.state === "submitted" || dispatch.state === "review" || effectivePrintState(dispatch) === "review")
     && printer && ["No issue reported", "Printing"].includes(printer.status)
     && printer.jobs.every((job) => job.status === "Driver reports printed" || job.status === "Canceled")
     && !awaitingSpoolerUpdate([dispatch], lastSeen));
@@ -85,16 +93,16 @@ export function paperRunCanBeChecked(dispatch: DispatchRow | undefined, printer:
 
 async function paidPrintCandidates(shopId: number, connection: Pick<Pool, "query">, limit: number, reserved?: number[]) {
   const [jobs] = await connection.query<(RowDataPacket & {
-    id: number; job_code: string; paper: string; color: string; copies: number; orientation: string; mixedPaper: number;
-  })[]>(`SELECT j.id, j.job_code, ${currentPaperSql} AS paper, p.color_mode AS color, p.copies, p.orientation,
+    id: number; job_code: string; paper: string; color: string; copies: number; orientation: string; mixedPaper: number; priority: number;
+  })[]>(`SELECT j.id, j.job_code, ${currentPaperSql} AS paper, p.color_mode AS color, p.copies, p.orientation, (j.print_type = 'priority') AS priority,
       p.paper_runs IS NOT NULL AS mixedPaper
     FROM print_jobs j JOIN print_settings p ON p.job_id = j.id
     LEFT JOIN shop_print_dispatches d ON d.job_id = j.id
     LEFT JOIN shop_printer_job_links l ON l.job_id = j.id
     WHERE j.shop_id = ? AND j.status = 'queued' AND j.paid_at IS NOT NULL AND d.job_id IS NULL AND l.job_id IS NULL
-    ${reserved ? "AND j.id IN (?)" : ""} ORDER BY j.paid_at, j.id LIMIT ?`,
+    ${reserved ? "AND j.id IN (?)" : ""} ORDER BY ${paidQueueOrderSql} LIMIT ?`,
     reserved ? [shopId, reserved, limit] : [shopId, limit]);
-  return jobs;
+  return jobs.map((job) => ({ ...job, priority: Boolean(job.priority) }));
 }
 
 export async function nextPaidPrint(shopId: number, connection: PoolConnection) {
@@ -103,9 +111,10 @@ export async function nextPaidPrint(shopId: number, connection: PoolConnection) 
 }
 
 export async function nextPaidBatch(shopId: number, connection: Pick<Pool, "query">, reserved: number[]) {
-  const remaining = reserved.length ? await paidPrintCandidates(shopId, connection, reserved.length, reserved) : [];
-  if (remaining.length) return planPrintBatch(remaining, reserved);
-  return planPrintBatch(await paidPrintCandidates(shopId, connection, printBatchLookahead), []);
+  const waiting = await paidPrintCandidates(shopId, connection, printBatchLookahead);
+  if (!waiting.length || waiting[0].priority || !reserved.length) return planPrintBatch(waiting, []);
+  const remaining = await paidPrintCandidates(shopId, connection, reserved.length, reserved);
+  return planPrintBatch([...waiting, ...remaining], reserved);
 }
 
 export async function reconcileReaderRun(connection: PoolConnection, shopId: number, runId: string) {

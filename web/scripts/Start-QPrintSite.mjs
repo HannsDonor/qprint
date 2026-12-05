@@ -35,27 +35,35 @@ function portIsOpen() {
 
 function launchServer(detached) {
     mkdirSync(path.dirname(logPath), { recursive: true });
-    const log = openSync(logPath, "a");
     const nextArgs = ["node_modules/next/dist/bin/next", "dev", "--hostname", host, "--port", String(port)];
+    const onWindows = process.platform === "win32";
+    const hiddenLauncher = onWindows && detached;
+    const executable = hiddenLauncher ? path.join(process.env.SystemRoot, "System32", "wscript.exe") : process.execPath;
     const env = { ...process.env };
-    if (process.platform === "win32") {
-        nextArgs.unshift("--require", fileURLToPath(new URL("./Hide-NextWorkerConsole.cjs", import.meta.url)));
+    if (onWindows) {
+        if (!hiddenLauncher) nextArgs.unshift("--require", fileURLToPath(new URL("Hide-NextWorkerConsole.cjs", import.meta.url)));
         // Leave room for the native compiler and Laragon on low-memory PCs.
         if (!env.NODE_OPTIONS && totalmem() <= 4 * 1024 ** 3) {
             env.NODE_OPTIONS = "--max-old-space-size=256 --max-semi-space-size=4";
         }
     }
+    // Next's Windows worker needs to inherit a hidden console from its parent.
+    const args = hiddenLauncher
+        ? ["//B", fileURLToPath(new URL("Open-QPrint.vbs", import.meta.url)), "--serve", process.execPath, ...nextArgs]
+        : nextArgs;
+    const log = hiddenLauncher ? undefined : openSync(logPath, "a");
     try {
-        return spawn(process.execPath, nextArgs, {
+        return spawn(executable, args, {
             cwd: web,
             detached,
             env,
             windowsHide: true,
-            stdio: ["ignore", log, log],
+            stdio: ["ignore", log ?? "ignore", log ?? "ignore"],
         });
     } finally {
-        closeSync(log);
+        if (log !== undefined) closeSync(log);
     }
+
 }
 
 async function waitForSite(server) {

@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { scheduleCollectedDocumentCleanup } from "@/lib/document-cleanup";
 import { findOwnerShop } from "@/lib/owner-data";
 import { getPrinterMonitor } from "@/lib/printer-monitor";
-import { busyDispatchStates, effectivePrintState, paperRunCanBeChecked, readCurrentPaperRun, type DispatchRow } from "@/lib/print-dispatch";
+import { paperRunCanBeChecked, printDispatchBusy, readCurrentPaperRun, type DispatchRow } from "@/lib/print-dispatch";
 import { isSameOrigin } from "@/lib/same-origin";
 import { canOperateCounter, getOwnerSession } from "@/lib/session";
 import { deliverPickupAlerts } from "@/lib/pickup-alerts";
@@ -61,7 +61,7 @@ export async function POST(request: Request) {
       if (action === "link") {
         if (run) {
           await connection.rollback();
-          return NextResponse.json({ error: "Print this mixed-paper order from the QPrint queue." }, { status: 409 });
+          return NextResponse.json({ error: "Print this multi-part job from the QPrint queue." }, { status: 409 });
         }
         const printer = monitor?.printer;
         if (!printer?.jobs.some((entry) => entry.key === spoolKey)) {
@@ -69,8 +69,8 @@ export async function POST(request: Request) {
           return NextResponse.json({ error: "That Windows job is no longer visible. Choose a current job." }, { status: 409 });
         }
         try {
-          const [[dispatch]] = await connection.query<DispatchRow[]>(`SELECT state, updated_ms FROM shop_print_dispatches WHERE job_id = ? FOR UPDATE`, [jobId]);
-          if (dispatch && busyDispatchStates.includes(effectivePrintState(dispatch))) {
+          const [[dispatch]] = await connection.query<DispatchRow[]>(`SELECT * FROM shop_print_dispatches WHERE job_id = ? FOR UPDATE`, [jobId]);
+          if (dispatch && printDispatchBusy(dispatch)) {
             await connection.rollback();
             return NextResponse.json({ error: "Wait for the current print attempt before linking another Windows job." }, { status: 409 });
           }
@@ -84,7 +84,7 @@ export async function POST(request: Request) {
         let dispatch: DispatchRow | undefined;
         try {
           [[dispatch]] = await connection.query<DispatchRow[]>(`SELECT * FROM shop_print_dispatches WHERE job_id = ? FOR UPDATE`, [jobId]);
-          if (dispatch && busyDispatchStates.includes(effectivePrintState(dispatch))) {
+          if (dispatch && printDispatchBusy(dispatch)) {
             await connection.rollback();
             return NextResponse.json({ error: "Wait for the print attempt to finish before marking it ready." }, { status: 409 });
           }
@@ -101,7 +101,7 @@ export async function POST(request: Request) {
             await connection.execute("DELETE FROM shop_print_dispatches WHERE job_id = ?", [jobId]);
             await connection.execute("UPDATE print_jobs SET status = 'queued' WHERE id = ?", [jobId]);
             await connection.execute(`INSERT INTO job_status_history (job_id, previous_status, new_status, changed_by, remarks)
-              VALUES (?, ?, 'queued', ?, ?)`, [jobId, job.status, session.userId, `${run.paper} pages checked. Waiting for the next paper size.`]);
+              VALUES (?, ?, 'queued', ?, ?)`, [jobId, job.status, session.userId, `${run.paper} pages checked. Waiting for the next print run.`]);
             await connection.commit();
             return NextResponse.json({ ok: true, nextPaperRun: true });
           }

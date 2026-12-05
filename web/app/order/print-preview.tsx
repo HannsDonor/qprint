@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, ExternalLink, X } from "lucide-react";
+import { ExternalLink, X } from "lucide-react";
 import { appendPrintPages, fitPrintPreview, type PrintOrientation, type PrintRange } from "@/lib/print-pdf";
-import PdfPreviewPage from "./pdf-preview-page";
+import PdfPreviewPage, { PreviewPageNavigation, type PdfPreviewNavigation } from "./pdf-preview-page";
 
 export default function PrintPreview({ files, paper, orientation }: {
-  files: { file: File; pageRanges: PrintRange[] }[]; paper: string | readonly string[]; orientation: PrintOrientation;
+  files: { file: File; pageRanges: PrintRange[] }[]; paper: string | readonly string[]; orientation: PrintOrientation | readonly PrintOrientation[];
 }) {
   const [url, setUrl] = useState("");
   const [page, setPage] = useState(1);
@@ -17,17 +17,19 @@ export default function PrintPreview({ files, paper, orientation }: {
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const navigation = useRef<PdfPreviewNavigation>(null);
   useEffect(() => () => controller.current?.abort(), []);
 
   useEffect(() => {
     const preview = dialog.current;
     if (!url || !preview) return;
-    preview.showModal();
-    closeButton.current?.focus();
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    trigger.current?.focus({ preventScroll: true });
+    preview.showModal();
+    closeButton.current?.focus({ preventScroll: true });
     return () => {
-      preview.close();
+      if (preview.open) preview.close();
       document.body.style.overflow = previousOverflow;
     };
   }, [url]);
@@ -81,19 +83,15 @@ export default function PrintPreview({ files, paper, orientation }: {
       onCancel={(event) => { event.preventDefault(); closePreview(); }}
     >
       <header className="document-preview-header">
-        <h2 id="selected-pages-title">{typeof paper === "string" ? paper : [...new Set(paper)].join(" / ")} {orientation} print preview</h2>
+        <h2 id="selected-pages-title">Print preview</h2>
         <div className="document-preview-controls">
-          <div className="preview-page-nav">
-            {pageCount > 1 && <button className="flow-button" type="button" disabled={page <= 1} onClick={() => setPage(page - 1)} aria-label="Previous page"><ChevronLeft size={19} aria-hidden="true" /></button>}
-            <span className="preview-page-count" aria-live="polite">Page {page} of {pageCount}</span>
-            {pageCount > 1 && <button className="flow-button" type="button" disabled={page >= pageCount} onClick={() => setPage(page + 1)} aria-label="Next page"><ChevronRight size={19} aria-hidden="true" /></button>}
-          </div>
+          <PreviewPageNavigation page={page} count={pageCount} onPage={(next) => navigation.current?.goToPage(next)} />
           <a className="flow-button" href={url} target="_blank" rel="noopener noreferrer"><ExternalLink size={16} aria-hidden="true" /> Open in new tab</a>
           <button ref={closeButton} type="button" className="flow-button" onClick={closePreview}><X size={18} aria-hidden="true" /> Close</button>
         </div>
       </header>
       <p className="print-preview-margin">Printer margins may vary by shop.</p>
-      <PdfPreviewPage key={url} source={url} page={page} />
+      <PdfPreviewPage key={url} source={url} onPageChange={setPage} navigation={navigation} />
     </dialog>}
   </div>;
 }

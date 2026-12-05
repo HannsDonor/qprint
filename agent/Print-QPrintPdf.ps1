@@ -70,7 +70,7 @@ namespace QPrint {
             using (PrintDocument document = Create(printer, paper, color, orientation)) { }
         }
 
-        public static void Send(string printer, string name, string paper, string color, string orientation, int copies, string[] pages, string[] pageColors, Action onProgress) {
+        public static bool Send(string printer, string name, string paper, string color, string orientation, int copies, string[] pages, string[] pageColors, Func<bool> shouldCancel) {
             if (pages.Length == 0 || copies < 1 || copies > 999) throw new ArgumentException("Invalid print pages or copies.");
             if (color == "mixed" && (pageColors == null || pageColors.Length != pages.Length ||
                 Array.Exists(pageColors, value => value != "colored" && value != "black_white"))) {
@@ -87,11 +87,16 @@ namespace QPrint {
                 }));
                 document.DocumentName = name;
                 int next = 0;
+                bool canceled = false;
                 Func<bool> pageInColor = () => color == "mixed" ? pageColors[next % pages.Length] == "colored" : color == "colored";
                 if (color == "mixed") document.QueryPageSettings += (sender, args) => {
                     args.PageSettings.Color = pageInColor();
                 };
                 document.PrintPage += (sender, args) => {
+                    if (shouldCancel != null && shouldCancel()) {
+                        canceled = args.Cancel = true;
+                        return;
+                    }
                     using (Image image = Image.FromFile(pages[next % pages.Length])) {
                         RectangleF area = args.Graphics.VisibleClipBounds;
                         if (area.Width <= 0 || area.Height <= 0) throw new InvalidOperationException("The printer has no printable area for this paper.");
@@ -103,10 +108,10 @@ namespace QPrint {
                     }
                     next++;
                     args.HasMorePages = next < pages.Length * copies;
-                    if (args.HasMorePages && onProgress != null) onProgress();
                 };
                 document.Print();
-                if (next != pages.Length * copies) throw new IOException("Windows ended the job before all pages were sent.");
+                if (!canceled && next != pages.Length * copies) throw new IOException("Windows ended the job before all pages were sent.");
+                return !canceled;
             }
         }
     }

@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { printPaperSizes } from "@/lib/print-pdf";
 import { currentPrinterMonitor, type PrinterMonitorRow } from "@/lib/printer-monitor";
 import type { PrinterCapabilities } from "@/lib/print-queue";
-import { readShopHours } from "@/lib/shop-print-settings";
+import { readShopHours, readShopPrioritySettings } from "@/lib/shop-print-settings";
 import { shopAvailability } from "@/lib/shop-hours";
 
 type PrintPrice = {
@@ -26,6 +26,7 @@ export type PrintShop = {
   paperSizes: string[];
   prices: PrintPrice[];
   availability: ReturnType<typeof shopAvailability>;
+  priorityFeeCents: number | null;
   live?: { orders: number; printer: PrinterCapabilities | null; available: boolean };
   services: {
     id: number;
@@ -51,15 +52,18 @@ export async function listPrintShops(includeLive = false): Promise<PrintShop[]> 
       AND sp.color_mode IN ('black_white', 'colored') AND sp.is_available = 1 AND sp.price > 0 AND COALESCE(sp.duplex, 0) = 0
     ORDER BY s.shop_name, s.id, sp.id`);
 
-  const schedules = await readShopHours(db, [...new Set(rows.map((row) => row.shop_id))]);
+  const shopIds = [...new Set(rows.map((row) => row.shop_id))];
+  const [schedules, prioritySettings] = await Promise.all([readShopHours(db, shopIds), readShopPrioritySettings(db, shopIds)]);
   const shops = new Map<number, PrintShop>();
   for (const row of rows) {
     let shop = shops.get(row.shop_id);
     if (!shop) {
+      const priority = prioritySettings.get(row.shop_id);
       shop = {
         id: row.shop_id, name: row.shop_name, description: row.description, address: row.address,
         contactNumber: row.contact_number, paperSizes: printPaperSizes, prices: [],
         availability: shopAvailability(Boolean(row.is_active), schedules.get(row.shop_id) ?? null),
+        priorityFeeCents: priority?.enabled ? priority.feeCents : null,
         services: [{
           id: row.service_id, name: "Document Printing", category: "printing",
           description: "Basic document printing.", pricingType: "per_page", options: [],

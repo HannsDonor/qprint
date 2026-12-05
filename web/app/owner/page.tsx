@@ -135,16 +135,16 @@ async function DashboardStats({ shopId }: { shopId: number }) {
         <div className="panel-heading"><h2>Recent print orders</h2></div>
         {data.recentJobs.length ? (
           <div className="owner-table-wrap">
-            <table className="owner-table">
-              <thead><tr><th>Job</th><th>Document</th><th>Status</th><th>Total</th><th>Received</th></tr></thead>
-              <tbody>
+            <table className="owner-table recent-orders-table" role="table">
+              <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Job</th><th scope="col" role="columnheader">Document</th><th scope="col" role="columnheader">Status</th><th scope="col" role="columnheader">Total</th><th scope="col" role="columnheader">Received</th></tr></thead>
+              <tbody role="rowgroup">
                 {data.recentJobs.map((job) => (
-                  <tr key={job.job_code}>
-                    <td><strong className="job-code">{job.job_code}</strong></td>
-                    <td>{job.document_name ?? "Document"}</td>
-                    <td><span className={"job-status " + job.status.replaceAll("_", "-")}>{titleStatus(job.status)}</span></td>
-                    <td>{money(Number(job.total_price))}</td>
-                    <td>{new Date(job.created_at).toLocaleDateString("en-PH", { month: "short", day: "numeric" })}</td>
+                  <tr key={job.job_code} role="row">
+                    <td className="order-cell-code" role="cell"><strong className="job-code">{job.job_code}</strong></td>
+                    <td className="order-cell-document" role="cell">{job.document_name ?? "Document"}</td>
+                    <td className="order-cell-status" role="cell"><span className={"job-status " + job.status.replaceAll("_", "-")}>{titleStatus(job.status)}</span></td>
+                    <td className="order-cell-amount" role="cell">{money(Number(job.total_price))}</td>
+                    <td className="order-cell-date" role="cell">{new Date(job.created_at).toLocaleDateString("en-PH", { month: "short", day: "numeric" })}</td>
                   </tr>
                 ))}
               </tbody>

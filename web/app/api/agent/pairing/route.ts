@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2";
 import type { PoolConnection } from "mysql2/promise";
-import { busyDispatchStates, effectivePrintState, printTransaction, type DispatchRow } from "@/lib/print-dispatch";
+import { printDispatchBusy, printTransaction, type DispatchRow } from "@/lib/print-dispatch";
 import type { PrinterView } from "@/lib/print-queue";
 import { createPrinterPairing } from "@/lib/printer-pairing";
 import { printerReportLifetimeMs, printerTokenHash } from "@/lib/printer-monitor";
@@ -68,9 +68,9 @@ async function redeem(hash: Buffer) {
 async function hasPendingPrint(connection: PoolConnection, shopId: number, current: PrinterMonitorRow) {
   if (current.last_seen_ms !== null && Date.now() - current.last_seen_ms <= printerReportLifetimeMs && current.snapshot?.jobs.length) return true;
   try {
-    const [dispatches] = await connection.query<DispatchRow[]>(`SELECT job_id, attempt_id, state, updated_ms, error
-      FROM shop_print_dispatches WHERE shop_id = ? AND state IN ('requested', 'preparing', 'sending')`, [shopId]);
-    return dispatches.some((row) => busyDispatchStates.includes(effectivePrintState(row)));
+    const [dispatches] = await connection.query<DispatchRow[]>(`SELECT d.* FROM shop_print_dispatches d JOIN print_jobs j ON j.id = d.job_id
+      WHERE d.shop_id = ? AND j.status IN ('queued','printing') AND d.state IN ('requested','preparing','sending','submitted','review')`, [shopId]);
+    return dispatches.some(printDispatchBusy);
   } catch (error) {
     if ((error as { code?: string }).code !== "ER_NO_SUCH_TABLE") throw error;
     return false;

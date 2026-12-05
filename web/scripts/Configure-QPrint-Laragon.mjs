@@ -6,13 +6,14 @@ const procfile = process.argv[2] ?? "C:\\laragon\\usr\\Procfile";
 const web = process.argv[3] ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const launch = `wscript.exe //B ${path.win32.join(web, "scripts", "Open-QPrint.vbs")} --background`;
 const previousLauncher = path.win32.join(web, "scripts", "Start-QPrintSite.cmd").toLowerCase();
-const entry = `QPrint: autorun ${launch} PWD=${web}`;
+const entry = `QPrint: autorun "${launch}" PWD=${web}`;
 const previousCommand = /^"?[^"\r\n]*node\.exe node_modules\\next\\dist\\bin\\next dev --hostname 127\.0\.0\.1 --port 3000"?$/i;
 
 function isPreviousCommand(command = "") {
     const normalized = command.replace(/^"|"$/g, "").toLowerCase();
     return normalized === "scripts\\start-qprintsite.cmd" || normalized === previousLauncher
-        || normalized === `call ${previousLauncher} >nul 2>&1` || previousCommand.test(command);
+        || normalized === `call ${previousLauncher} >nul 2>&1` || previousCommand.test(command)
+        || command.toLowerCase() === launch.toLowerCase();
 }
 
 function readCachedLauncher(file) {

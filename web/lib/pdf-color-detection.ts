@@ -2,12 +2,23 @@ import type { PrintColor } from "./print-colors";
 
 const scanSize = 900;
 
-export function containsColor(pixels: Uint8ClampedArray) {
-  let coloredPixels = 0;
+function hasVisibleColor(pixels: Uint8ClampedArray, offset: number) {
+  const red = pixels[offset];
+  const green = pixels[offset + 1];
+  const blue = pixels[offset + 2];
+  const difference = Math.max(red, green, blue) - Math.min(red, green, blue);
+  return difference * pixels[offset + 3] >= 24 * 255;
+}
+
+export function containsColor(pixels: Uint8ClampedArray, width: number) {
+  const stride = width * 4;
+  let connectedPixels = 0;
   for (let offset = 0; offset < pixels.length; offset += 4) {
-    const max = Math.max(pixels[offset], pixels[offset + 1], pixels[offset + 2]);
-    const min = Math.min(pixels[offset], pixels[offset + 1], pixels[offset + 2]);
-    if (max - min >= 12 && ++coloredPixels >= 6) return true;
+    if (!hasVisibleColor(pixels, offset)) continue;
+    // A slight tint or isolated pixels from a grayscale scan should not count as color.
+    const left = offset % stride !== 0 && hasVisibleColor(pixels, offset - 4);
+    const above = offset >= stride && hasVisibleColor(pixels, offset - stride);
+    if ((left || above) && ++connectedPixels >= 10) return true;
   }
   return false;
 }
@@ -35,7 +46,8 @@ export async function detectPdfColor(file: File, pages: number[], signal: AbortS
       canvas.height = Math.max(1, Math.ceil(viewport.height));
       await page.render({ canvas, canvasContext: context, viewport, intent: "print" }).promise;
       signal.throwIfAborted();
-      const color = containsColor(context.getImageData(0, 0, canvas.width, canvas.height).data) ? "colored" : "black_white";
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      const color = containsColor(pixels, canvas.width) ? "colored" : "black_white";
       page.cleanup();
       onPage(number, color);
     }

@@ -57,7 +57,9 @@ export async function POST(request: Request) {
       }
     }
     return NextResponse.json({
-      jobCode: order.job_code, shopId: shop.shopId, total: quote ? printAmount(quote.totalCents) : manual ? printAmount(manual.totalCents)
+      jobCode: order.job_code, shopId: shop.shopId, priority: order.print_type === "priority",
+      priorityFeeCents: quote?.priorityFeeCents ?? Math.round(Number(order.priority_fee) * 100),
+      total: quote ? printAmount(quote.totalCents) : manual ? printAmount(manual.totalCents)
         : order.shop_id === null ? null : order.total_price,
       quote: quote ? {
         shopId: shop.shopId, totalCents: quote.totalCents, revision: quote.revision, ...quote.settings,

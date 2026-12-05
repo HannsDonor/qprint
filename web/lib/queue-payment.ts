@@ -30,7 +30,9 @@ export async function queuePayment(connection: PoolConnection, {
     }
     await connection.execute(`INSERT INTO payments (job_id, amount, payment_method, payment_status, paid_at, confirmed_by, reference_number)
       VALUES (?, ?, ?, 'paid', ?, ?, ?)`, [jobId, total, method, now, confirmedBy, reference]);
-    await connection.execute("UPDATE print_jobs SET shop_id = ?, base_price = ?, total_price = ? WHERE id = ?", [shopId, total, total, jobId]);
+    const priorityFeeCents = quote.priorityFeeCents ?? 0;
+    await connection.execute("UPDATE print_jobs SET shop_id = ?, base_price = ?, priority_fee = ?, total_price = ? WHERE id = ?",
+      [shopId, printAmount(quote.totalCents - priorityFeeCents), printAmount(priorityFeeCents), total, jobId]);
   } else {
     await connection.execute(`UPDATE payments SET payment_status = 'paid', payment_method = ?, paid_at = ?, confirmed_by = ?, reference_number = COALESCE(?, reference_number)
       WHERE id = ?`, [method, now, confirmedBy, reference, existing.id]);

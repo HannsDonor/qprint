@@ -7,7 +7,7 @@ import { PrintQuoteError } from "@/lib/print-quote";
 import { readPaperRuns, type PaperRun } from "@/lib/paper-runs";
 import type { PrinterView } from "@/lib/print-queue";
 
-type PrintSettings = { paper_size: string; color_mode: string; paper_sizes?: string[]; paper_runs?: PaperRun[] | string | null };
+type PrintSettings = { paper_size: string; color_mode: string; paper_sizes?: string[]; paper_runs?: PaperRun[] | string | null; per_file_settings?: boolean };
 
 export function printerSettingsIssue(printer: PrinterView | null, paper: string, color: string) {
   if (printer?.switchingTo) return "The shop is changing printers. Try again once the new printer connects.";
@@ -42,8 +42,8 @@ export async function checkOrderBeforePayment(connection: Pick<Pool, "query">, j
     return null;
   });
   const runs = settings.paper_sizes ?? readPaperRuns(settings.paper_runs).map((run) => run.paper);
-  if (runs.length > 1 && !monitor?.printer?.canPrint) {
-    throw new PrintQuoteError("Connect a print-enabled reader before accepting payment for this mixed-paper order.");
+  if ((runs.length > 1 || settings.per_file_settings) && !monitor?.printer?.canPrint) {
+    throw new PrintQuoteError("Connect a print-enabled reader before accepting payment for this multi-part print job.");
   }
   for (const paper of runs.length ? runs : [settings.paper_size]) {
     const issue = printerSettingsIssue(monitor?.printer ?? null, paper, settings.color_mode);

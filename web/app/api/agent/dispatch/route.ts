@@ -14,10 +14,12 @@ export async function POST(request: Request) {
   if (!token) return error("A printer reader token is required.", 401);
   const body = await request.json().catch(() => null);
   const action = body?.action;
-  if (action !== "claim" && (!["pdf", "begin", "finish", "release", "progress"].includes(action) || !/^[a-f\d]{32}$/.test(body?.attemptId ?? "") || !/^[a-f\d]{64}$/.test(body?.lease ?? ""))) {
+  if (action !== "claim" && (!["pdf", "begin", "finish", "release", "progress", "cancel-result"].includes(action)
+    || !/^[a-f\d]{32}$/.test(body?.attemptId ?? "") || (action !== "cancel-result" && !/^[a-f\d]{64}$/.test(body?.lease ?? "")))) {
     return error("Invalid print dispatch request.", 400);
   }
   if (action === "finish" && !["failed", "submitted", "review"].includes(body.state)) return error("Invalid print result.", 400);
+  if (action === "cancel-result" && typeof body.canceled !== "boolean") return error("Invalid cancellation result.", 400);
 
   try {
     if (action === "pdf") {
@@ -43,6 +45,15 @@ export async function POST(request: Request) {
       const shopId = monitors[0]?.shop_id;
       if (!shopId) return error("Printer reader token was not recognized.", 401);
 
+      if (action === "cancel-result") {
+        const message = body.canceled ? "Print canceled. Check the printed pages before retrying."
+          : "Windows could not confirm the cancellation. Check the printer and printed pages.";
+        await connection.execute(`UPDATE shop_print_dispatches SET cancellation = ?, state = 'review', lease = NULL, updated_ms = ?, error = ?
+          WHERE shop_id = ? AND attempt_id = ? AND cancellation = 'requested'`,
+        [body.canceled ? "canceled" : "unconfirmed", Date.now(), message, shopId, body.attemptId]);
+        return empty();
+      }
+
       if (action === "claim") {
         const automation = await readPrintAutomation(shopId, connection);
         const runId = typeof body.readerRunId === "string" && /^[a-f\d]{32}$/.test(body.readerRunId) ? body.readerRunId : null;
@@ -53,7 +64,7 @@ export async function POST(request: Request) {
           JOIN print_jobs j ON j.id = d.job_id
           WHERE d.shop_id = ? AND j.status IN ('queued','printing') AND d.state IN ('preparing','sending','failed','review','submitted')`, [shopId]);
         const now = Date.now();
-        if (inFlight.some((row) => ["preparing", "sending"].includes(effectivePrintState(row, now)))) return empty();
+        if (inFlight.some((row) => row.cancellation === "requested" || ["preparing", "sending"].includes(effectivePrintState(row, now)))) return empty();
         const test = await readPrinterTest(shopId, connection);
         const testState = test && printerTestStatus(test, now);
         if (testState === "preparing" || testState === "sending") return empty();
@@ -115,7 +126,8 @@ export async function POST(request: Request) {
         }
         if (failureMessage) return empty();
         return NextResponse.json({ attemptId, lease, jobCode: job.job_code,
-          settings: { paper: job.paper, color, copies: selection ? 1 : job.copies, orientation: job.orientation, pageColors } });
+          settings: { paper: job.paper, color, copies: selection ? 1 : run?.copies ?? job.copies,
+            orientation: run?.orientation ?? job.orientation, pageColors } });
       }
 
       if (body.testPrint === true) {
@@ -142,7 +154,7 @@ export async function POST(request: Request) {
         return empty();
       }
 
-      const [attempts] = await connection.query<DispatchRow[]>(`SELECT job_id, state, updated_ms FROM shop_print_dispatches
+      const [attempts] = await connection.query<DispatchRow[]>(`SELECT * FROM shop_print_dispatches
         WHERE shop_id = ? AND attempt_id = ? AND lease = ?`, [shopId, body.attemptId, body.lease]);
       const dispatch = attempts[0];
       if (!dispatch) return error("This print attempt was replaced.");
@@ -153,6 +165,7 @@ export async function POST(request: Request) {
 
       if (action === "progress") {
         const now = Date.now();
+        if (dispatch.cancellation === "requested") return NextResponse.json({ cancelPrint: true });
         if (!["preparing", "sending"].includes(effectivePrintState(dispatch, now))) {
           return error("This print attempt is no longer active.");
         }

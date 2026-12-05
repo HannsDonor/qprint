@@ -41,11 +41,12 @@ export function readPrinterReport(value: unknown): PrinterView | null {
     const pagesPrinted = wholeNumber(entry.pagesPrinted, 100_000_000) && entry.pagesPrinted > 0
       && (totalPages === null || entry.pagesPrinted <= totalPages) ? entry.pagesPrinted : null;
     const orderCode = typeof entry.orderCode === "string" && /^QP-[A-F\d]{10}$/.test(entry.orderCode) ? entry.orderCode : null;
-    jobs.push({ key, spoolId: entry.spoolId, status: entry.status, totalPages, pagesPrinted, orderCode });
+    const attemptId = orderCode && typeof entry.attemptId === "string" && /^[a-f\d]{32}$/.test(entry.attemptId) ? entry.attemptId : undefined;
+    jobs.push({ key, spoolId: entry.spoolId, status: entry.status, totalPages, pagesPrinted, orderCode, attemptId });
   }
   return {
     name: data.name, status: data.status, jobs, canPrint: data.canPrint === true, mixedColor: data.mixedColor === true,
-    canTestPrint: data.canTestPrint === true,
+    canTestPrint: data.canTestPrint === true, canCancelPrint: data.canCancelPrint === true,
     installed: Array.isArray(data.installed) ? [...new Set(data.installed.filter((name): name is string =>
       typeof name === "string" && name.length <= 150 && Boolean(name.trim()) && !/[\u0000-\u001f\u007f]/.test(name),
     ))].slice(0, 32) : undefined,

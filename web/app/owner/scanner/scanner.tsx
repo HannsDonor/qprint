@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { CheckCircle2, ImagePlus, WalletCards } from "lucide-react";
+import { ArrowRight, Banknote, CheckCircle2, ImagePlus, QrCode, SlidersHorizontal, WalletCards } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { counterPaymongoPayment } from "@/lib/paymongo-orders";
@@ -11,6 +11,7 @@ import { printPaperSizes } from "@/lib/print-pdf";
 import type { PrintPreset } from "@/lib/print-presets";
 import type { PrintSettingsEditorData } from "@/lib/order-print-settings";
 import CounterCamera from "./counter-camera";
+import PaymentDialog from "./payment-dialog";
 import { readQrImage } from "./scan-qr";
 import type { PrintQueueData } from "@/lib/print-queue";
 import QueueList from "../queue/queue-list";
@@ -18,11 +19,12 @@ import QueueList from "../queue/queue-list";
 type Pickup = { jobCode: string; qrToken: string };
 type PrintQuote = {
   shopId: number; totalCents: number; revision: string; paper_size: string; color_mode: PrintColorMode; copies: number; orientation: string;
-  paper_sizes?: string[];
+  paper_sizes?: string[]; per_file_settings?: boolean;
   items: { mode: PrintColor; paper?: string; quantity: number; unitPriceCents: number; subtotalCents: number }[];
 };
 type ScannedOrder = Pickup & {
   total: string | null; shopId: number; pickupJobId: number | null; quote: PrintQuote | null; paymongoEnabled: boolean;
+  priority: boolean; priorityFeeCents: number;
   settings: PrintSettingsEditorData["settings"] | null; settingsRevision: string | null; presets: PrintPreset[];
   manualPaymentOpen: boolean; checkoutIssue: string | null;
 };
@@ -94,7 +96,7 @@ function QuoteTimeout({ waitMs, onExpire }: { waitMs: number; onExpire: () => vo
   }, [onExpire, revision, waitMs]);
 
   return warning ? <div className="scanner-quote-warning">
-    <p role="status">The scanner will reopen in 20 seconds. Keep the quote open if the customer is still paying.</p>
+    <p role="status">This quote closes in 20 seconds. Keep it open if the customer is still paying.</p>
     <Button type="button" variant="outline" onClick={() => { setWarning(false); setRevision((value) => value + 1); }}>Keep quote open</Button>
   </div> : null;
 }
@@ -112,10 +114,12 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
   const [queueRevision, setQueueRevision] = useState(0);
   const [paymentQrUnavailable, setPaymentQrUnavailable] = useState(false);
   const [quoteNeedsRefresh, setQuoteNeedsRefresh] = useState(false);
+  const [reviewingCash, setReviewingCash] = useState(false);
   const [qrPayment, setQrPayment] = useState<QrPayment | null>(null);
   const [qrError, setQrError] = useState("");
   const [preset, setPreset] = useState("");
   const pending = useRef<AbortController | null>(null);
+  const cashHeading = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => () => {
     pending.current?.abort();
@@ -127,11 +131,23 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
     setPaymentMethod("cash");
     setPaymentQrUnavailable(false);
     setQuoteNeedsRefresh(false);
+    setReviewingCash(false);
     setQrPayment(null);
     setQrError("");
     setPreset("");
     setError("");
   }, []);
+
+  useEffect(() => {
+    if (reviewingCash) cashHeading.current?.focus();
+  }, [reviewingCash]);
+
+  const showInQueue = useCallback((code: string, status: string) => {
+    clearOrder();
+    setMessage(status);
+    setQueueOrderCode(code);
+    setQueueRevision((revision) => revision + 1);
+  }, [clearOrder]);
 
   const expireQuote = useCallback(() => {
     if (pending.current) return;
@@ -147,6 +163,7 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
     setMessage("");
     setQueueOrderCode("");
     setError("");
+    setReviewingCash(false);
     if (refresh) setQuoteNeedsRefresh(true);
 
     try {
@@ -171,10 +188,7 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
       setJobCode("");
       setQrToken("");
       if (result.inQueue) {
-        clearOrder();
-        setMessage(`${result.jobCode} is already paid and in the printing queue.`);
-        setQueueOrderCode(result.jobCode);
-        setQueueRevision((revision) => revision + 1);
+        showInQueue(result.jobCode, `${result.jobCode} is already paid.`);
         return;
       }
       if (result.collected) {
@@ -184,6 +198,7 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
       }
       setOrder({
         jobCode: result.jobCode, total: result.total, shopId: result.shopId,
+        priority: result.priority, priorityFeeCents: result.priorityFeeCents,
         qrToken: pickup.qrToken, pickupJobId: result.pickupJobId, quote: result.quote, paymongoEnabled: result.paymongoEnabled,
         settings: result.settings, settingsRevision: result.settingsRevision, presets: result.presets,
         manualPaymentOpen: result.manualPaymentOpen, checkoutIssue: result.checkoutIssue,
@@ -203,7 +218,7 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
         setPhase("ready");
       }
     }
-  }, [clearOrder]);
+  }, [clearOrder, showInQueue]);
 
   const handleCameraRead = useCallback((value: string) => {
     const pickup = readPickupQr(value);
@@ -221,16 +236,14 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
 
   const qrOpen = qrPayment?.state === "pending" || qrPayment?.state === "review";
   const manualOpen = order?.manualPaymentOpen === true;
+  const electronicMethod = (order?.paymongoEnabled || qrOpen) && !manualOpen ? "qrph" : "gcash";
   const canTakePayment = !!order && order.total !== null && !order.checkoutIssue && !quoteNeedsRefresh;
   const printSettings = order?.quote ?? order?.settings;
 
   const updateQrPayment = useCallback((result: QrPayment | null, jobCode: string) => {
     if (result?.state !== "paid") { setQrPayment(result); return; }
-    clearOrder();
-    setMessage("Payment confirmed for " + jobCode + ". The order is in the printing queue.");
-    setQueueOrderCode(jobCode);
-    setQueueRevision((revision) => revision + 1);
-  }, [clearOrder]);
+    showInQueue(jobCode, `Payment confirmed for ${jobCode}.`);
+  }, [showInQueue]);
 
   useEffect(() => {
     if (!order || order.pickupJobId || paymentMethod !== "qrph" || phase !== "ready") return;
@@ -276,7 +289,10 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
     if (!order || pending.current || quoteNeedsRefresh || qrOpen) return;
     const pickupJobId = order.pickupJobId;
     if (!pickupJobId && (!canTakePayment || paymentMethod === "qrph" || (paymentMethod === "gcash" && !manualOpen))) return;
-    if (!pickupJobId && paymentMethod === "cash" && !window.confirm(`Confirm ${currency.format(Number(order.total))} cash received?`)) return;
+    if (!pickupJobId && paymentMethod === "cash" && !reviewingCash) {
+      setReviewingCash(true);
+      return;
+    }
     const request = new AbortController();
     pending.current = request;
     setPhase("confirming");
@@ -292,16 +308,16 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
         if (paymentMethod === "qrph") return;
         await sendPickupRequest("confirm", {
           jobCode: order.jobCode, qrToken: order.qrToken, paymentMethod,
-          ...displayedQuote(order), cashReceived: paymentMethod === "cash",
+          ...displayedQuote(order), cashReceived: paymentMethod === "cash" && reviewingCash,
         }, request.signal);
       }
       if (pending.current !== request) return;
-      setMessage(pickupJobId ? `${order.jobCode} marked collected.` : `Payment confirmed for ${order.jobCode}. The order is in the printing queue.`);
-      if (!pickupJobId) {
-        setQueueOrderCode(order.jobCode);
-        setQueueRevision((revision) => revision + 1);
+      if (pickupJobId) {
+        clearOrder();
+        setMessage(`${order.jobCode} marked collected.`);
+      } else {
+        showInQueue(order.jobCode, `Payment confirmed for ${order.jobCode}.`);
       }
-      clearOrder();
     } catch (failure) {
       if (pending.current === request) {
         if (failure instanceof PickupRequestError && failure.code === "quote_changed") setQuoteNeedsRefresh(true);
@@ -332,7 +348,7 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
           method: "POST", headers: { "Content-Type": "application/json" }, signal: request.signal,
           body: JSON.stringify({
             action, jobCode: order.jobCode, qrToken: order.qrToken, preset, revision: order.settingsRevision,
-            paper: form?.get("paper") ?? order.settings?.paper_size, orientation: form?.get("orientation"), color: form?.get("color"),
+            paper: form?.get("paper") ?? order.settings?.paper_size, orientation: form?.get("orientation") ?? order.settings?.orientation, color: form?.get("color"),
           }),
         });
         if (!response.ok) {
@@ -370,22 +386,29 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
   return (
     <div className="counter-workspace">
     <section className="scanner-panel">
+      {queueOrderCode && message && <div className="queue-payment-result scanner-queue-result" key={queueOrderCode}>
+        <p role="status"><CheckCircle2 size={18} aria-hidden="true" /> {message}</p>
+        <a href={`#print-order-${queueOrderCode}`} className="print-lane-download">View in printing queue <ArrowRight size={16} aria-hidden="true" /></a>
+      </div>}
       <CounterCamera paused={Boolean(order) || manual || phase !== "ready"} onRead={handleCameraRead} />
       <Card className="scanner-card scanner-confirm">
         <CardHeader className="scanner-card-header">
           <div>
-            <CardTitle className="scanner-card-title"><WalletCards /> {confirmingPickup ? "Confirm pickup" : "Counter orders"}</CardTitle>
-            <CardDescription>{confirmingPickup ? "Mark the order collected after handing over the prints." : "Scan an order QR to confirm payment or pickup."}</CardDescription>
+            <CardTitle className="scanner-card-title"><WalletCards /> Counter orders</CardTitle>
+            <CardDescription>Scan an order QR to review payment or confirm pickup.</CardDescription>
           </div>
         </CardHeader>
         <CardContent className="scanner-payment-content">
-          {phase === "lookup" && <p role="status">Looking up the order…</p>}
-          {order && <>
-            <div className="scanner-order-summary" role="status">
-              <div><span>Order</span><strong>{order.jobCode}</strong></div>
-              {confirmingPickup ? <div><strong>Ready for pickup</strong></div> : order.total !== null && <div><span>Total due</span><strong>{currency.format(Number(order.total))}</strong></div>}
-            </div>
-            {printSettings && <p>{printSettings.paper_sizes?.join(" / ") ?? printSettings.paper_size} · {printColorLabels[printSettings.color_mode]} · {printSettings.orientation} · {printSettings.copies} {printSettings.copies === 1 ? "copy" : "copies"}</p>}
+          {!order && phase === "lookup" && <p role="status">Looking up the order…</p>}
+          {order && <PaymentDialog jobCode={order.jobCode} title={confirmingPickup ? "Confirm pickup" : "Review payment"}
+            busy={phase !== "ready"} onDismiss={() => { clearOrder(); setMessage(""); }}>
+            {phase === "lookup" && <p role="status">Updating order…</p>}
+            {confirmingPickup ? <p>Hand over the prints before marking this order collected.</p> : order.total !== null && <dl className="daily-summary-payments scanner-payment-amount">
+              <div className="daily-summary-total"><dt>Total due</dt><dd>{currency.format(Number(order.total))}</dd></div>
+            </dl>}
+            {order.priority && <p className="scanner-priority-label">Priority printing</p>}
+            {printSettings && <p className="scanner-payment-print-spec">{printSettings.paper_sizes?.join(" / ") ?? printSettings.paper_size} · {printColorLabels[printSettings.color_mode]} · {printSettings.per_file_settings
+              ? "Layout and copies by file" : `${printSettings.orientation} · ${printSettings.copies} ${printSettings.copies === 1 ? "copy" : "copies"}`}</p>}
             {order.checkoutIssue && <p className="scanner-error" role="status">{order.checkoutIssue}</p>}
             {order.quote && <>
               <ul className="scanner-quote-items" aria-label="Print charges">
@@ -393,6 +416,7 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
                   <span>{paper && `${paper} · `}{printColorLabels[mode]} · {quantity} × {currency.format(unitPriceCents / 100)}</span>
                   <strong>{currency.format(subtotalCents / 100)}</strong>
                 </li>)}
+                {order.priority && <li><span>Priority fee</span><strong>{currency.format(order.priorityFeeCents / 100)}</strong></li>}
               </ul>
             </>}
             {order.presets.length > 0 && !qrOpen && !manualOpen && <div className="scanner-button-row">
@@ -405,16 +429,16 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
               <Button type="button" variant="outline" disabled={!preset || phase !== "ready" || quoteNeedsRefresh}
                 onClick={() => void changeCounterOrder("preset")}>Apply preset</Button>
             </div>}
-            {order.settings && !qrOpen && !manualOpen && <details className="printer-reader-setup">
-              <summary>Change print settings</summary>
+            {order.settings && !qrOpen && !manualOpen && <details className="scanner-payment-settings">
+              <summary><SlidersHorizontal size={16} aria-hidden="true" /> Edit print settings</summary>
               <form key={order.settingsRevision} className="scanner-payment-content" onSubmit={saveCounterSettings}>
                 <div className="scanner-fields">
                   {order.settings.paper_sizes ? <p>Paper: {order.settings.paper_sizes.join(" / ")}</p> : <label className="scanner-field">Paper<select name="paper" defaultValue={order.settings.paper_size} disabled={phase !== "ready"}>
                     {printPaperSizes.map((size) => <option key={size}>{size}</option>)}
                   </select></label>}
-                  <label className="scanner-field">Orientation<select name="orientation" defaultValue={order.settings.orientation} disabled={phase !== "ready"}>
+                  {order.settings.per_file_settings ? <p>Layout and copies use the settings saved for each file.</p> : <label className="scanner-field">Orientation<select name="orientation" defaultValue={order.settings.orientation} disabled={phase !== "ready"}>
                     <option value="portrait">Portrait</option><option value="landscape">Landscape</option>
-                  </select></label>
+                  </select></label>}
                   <label className="scanner-field">Color<select name="color" defaultValue={order.settings.color_mode === "mixed" ? "keep" : order.settings.color_mode} disabled={phase !== "ready"}>
                     {order.settings.color_mode === "mixed" && <option value="keep">Keep existing page colors</option>}
                     {printColors.map((color) => <option key={color} value={color}>{printColorLabels[color]}</option>)}
@@ -424,15 +448,22 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
               </form>
             </details>}
             {!confirmingPickup && <>
-              <label className="scanner-field">Payment method
-                <select value={paymentMethod} disabled={phase !== "ready" || qrOpen || manualOpen} onChange={(event) => {
-                  setPaymentMethod(event.target.value as PaymentMethod);
-                  setPaymentQrUnavailable(false);
-                }}>
-                  <option value="cash">Cash</option>
-                  {(order.paymongoEnabled || qrOpen) && !manualOpen ? <option value="qrph">QR Ph · GCash and banking apps</option> : <option value="gcash">GCash</option>}
-                </select>
-              </label>
+              <fieldset className="scanner-payment-method" disabled={phase !== "ready" || qrOpen || manualOpen}>
+                <legend>Payment method</legend>
+                <div className="scanner-payment-choices">
+                  {([
+                    { method: "cash", label: "Cash", Icon: Banknote },
+                    { method: electronicMethod, label: electronicMethod === "qrph" ? "QR Ph" : "GCash", Icon: QrCode },
+                  ] as const).map(({ method, label, Icon }) => <label key={method}>
+                    <input className="sr-only" type="radio" name="counter-payment-method" value={method} checked={paymentMethod === method} onChange={() => {
+                      setPaymentMethod(method);
+                      setPaymentQrUnavailable(false);
+                      setReviewingCash(false);
+                    }} />
+                    <Icon size={20} aria-hidden="true" /> {label}
+                  </label>)}
+                </div>
+              </fieldset>
               {paymentMethod === "gcash" && manualOpen && <div className="counter-payment-qr">
                 {!paymentQrUnavailable ? <>
                   <Image unoptimized src="/api/owner/payments/qr" alt="Scan the shop's GCash payment QR" width={220} height={220} className="shop-payment-qr-image" onError={() => setPaymentQrUnavailable(true)} />
@@ -452,24 +483,35 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
             </>}
             {phase === "ready" && !confirmingPickup && !qrOpen && !manualOpen && paymentMethod !== "qrph" && <QuoteTimeout key={`${order.jobCode}-${paymentMethod}`}
               waitMs={paymentMethod === "gcash" ? gcashIdleMs : quoteIdleMs} onExpire={expireQuote} />}
-            <div className="scanner-button-row">
-              {paymentMethod === "qrph" && !confirmingPickup ? !qrOpen &&
-                <Button type="button" disabled={phase !== "ready" || !canTakePayment} onClick={() => void generateQr()}>
+            {error && <p className="scanner-error" role="alert">{error}</p>}
+            {message && <p className="scanner-success" role="status">{message}</p>}
+            {reviewingCash && <div className="scanner-cash-review">
+              <p ref={cashHeading} tabIndex={-1}>Confirm you received <strong>{currency.format(Number(order.total))}</strong> in cash.</p>
+              <div className="scanner-button-row">
+                <Button className="scanner-payment-primary" type="button" disabled={phase !== "ready" || !canTakePayment} onClick={() => void confirmOrder()}>
+                  <CheckCircle2 /> {phase === "confirming" ? "Confirming…" : "Confirm cash payment"}
+                </Button>
+                <Button type="button" variant="outline" disabled={phase !== "ready"} onClick={() => setReviewingCash(false)}>Back</Button>
+              </div>
+            </div>}
+            <div className="scanner-payment-actions">
+              {!reviewingCash && (paymentMethod === "qrph" && !confirmingPickup ? !qrOpen &&
+                <Button className="scanner-payment-primary" type="button" disabled={phase !== "ready" || !canTakePayment} onClick={() => void generateQr()}>
                   {phase === "confirming" ? "Generating QR." : "Generate payment QR"}
                 </Button> :
                 !confirmingPickup && paymentMethod === "gcash" && !manualOpen ?
-                  <Button type="button" disabled={phase !== "ready" || !canTakePayment} onClick={() => void changeCounterOrder("start")}>Show GCash QR</Button> :
-                <Button type="button" disabled={phase !== "ready" || (!confirmingPickup && !canTakePayment)} onClick={() => void confirmOrder()}>
+                  <Button className="scanner-payment-primary" type="button" disabled={phase !== "ready" || !canTakePayment} onClick={() => void changeCounterOrder("start")}>Show GCash QR</Button> :
+                <Button className="scanner-payment-primary" type="button" disabled={phase !== "ready" || (!confirmingPickup && !canTakePayment)} onClick={() => void confirmOrder()}>
                   <CheckCircle2 /> {phase === "confirming" ? "Saving." : confirmingPickup ? "Mark collected" : manualOpen ? "Confirm GCash received" : "Cash received"}
-                </Button>}
+                </Button>)}
               {manualOpen && <Button type="button" variant="outline" disabled={phase !== "ready"}
                 onClick={() => void changeCounterOrder("cancel")}>Cancel unpaid GCash</Button>}
-              {!confirmingPickup && !qrOpen && !manualOpen && <Button type="button" variant="outline" disabled={phase !== "ready"}
+              {!confirmingPickup && !qrOpen && !manualOpen && <Button className="scanner-payment-refresh" type="button" variant="ghost" disabled={phase !== "ready"}
                 onClick={() => void findOrder({ jobCode: order.jobCode, qrToken: order.qrToken }, true)}>Refresh price</Button>}
-              <Button type="button" variant="outline" disabled={phase !== "ready"} onClick={clearOrder}>Clear order</Button>
             </div>
-          </>}
+          </PaymentDialog>}
           {!order && <>
+            {message && !queueOrderCode && <p className="scanner-success" role="status">{message}</p>}
             <div className="scanner-button-row">
               <label className="scanner-upload-button"><ImagePlus /> Upload QR image
                 <input type="file" accept="image/*" disabled={phase !== "ready"} onChange={(event) => {
@@ -479,7 +521,7 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
                 }} />
               </label>
               <Button type="button" variant="outline" disabled={phase !== "ready"} aria-expanded={manual} onClick={() => { setManual(!manual); setError(""); }}>
-                {manual ? "Return to camera scanning" : "Enter QR details"}
+                {manual ? "Hide QR details" : "Enter QR details"}
               </Button>
             </div>
             {manual && <form className="scanner-payment-content" onSubmit={(event) => { event.preventDefault(); void findOrder({ jobCode, qrToken }); }}>
@@ -492,15 +534,11 @@ export default function Scanner({ initialQueue }: { initialQueue: PrintQueueData
               </div>
             </form>}
           </>}
-          {error && <p className="scanner-error" role="alert">{error}</p>}
-          {message && <div className="queue-payment-result">
-            <p className="scanner-success" role="status">{message}</p>
-            {queueOrderCode && <a href={`#print-order-${queueOrderCode}`} className="print-lane-download">View this order in the queue</a>}
-          </div>}
+          {!order && error && <p className="scanner-error" role="alert">{error}</p>}
         </CardContent>
       </Card>
     </section>
-    <QueueList initialQueue={initialQueue} refreshKey={queueRevision} pendingOrder={confirmingPickup ? null : order} counter />
+    <QueueList initialQueue={initialQueue} refreshKey={queueRevision} pendingOrder={confirmingPickup ? null : order} paidOrderCode={queueOrderCode} counter />
     </div>
   );
 }

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { formatExpiryCountdown } from "@/lib/expiry-countdown";
 import ReprintPagesForm from "@/components/reprint-pages-form";
 
@@ -94,32 +95,32 @@ export default function OrdersList({ initialOrders, manualGcash }: { initialOrde
       {error && <p className="inline-error" role="alert">{error}</p>}
       {notice && <p className="scanner-success" role="status">{notice}</p>}
       <div className="owner-table-wrap">
-        <table className="owner-table orders-table">
-          <thead>
-            <tr><th>Order</th><th>Document</th><th>Status</th><th>Payment</th><th>Amount</th><th>Payment deadline</th><th>Action</th></tr>
+        <table className="owner-table orders-table" role="table">
+          <thead role="rowgroup">
+            <tr role="row"><th scope="col" role="columnheader">Order</th><th scope="col" role="columnheader">Document</th><th scope="col" role="columnheader">Status</th><th scope="col" role="columnheader">Payment</th><th scope="col" role="columnheader">Amount</th><th scope="col" role="columnheader">Payment deadline</th><th scope="col" role="columnheader">Action</th></tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             {orders.map((order) => {
               const awaitingPayment = order.status === "awaiting_payment";
               const expired = awaitingPayment && order.expires_at !== null && new Date(order.expires_at).getTime() <= now;
               const inQueue = order.status === "queued" || order.status === "printing";
               return (
-                <tr key={order.id}>
-                  <td><strong className="job-code">{order.job_code}</strong></td>
-                  <td>
-                    <span className="document-cell"><span>PDF</span>{order.document_name ?? "Document"}</span>
-                    {order.retainedFiles.length > 0 && <details>
-                      <summary>Download PDFs</summary>
+                <tr key={order.id} role="row">
+                  <td className="order-cell-code" role="cell"><strong className="job-code">{order.job_code}</strong></td>
+                  <td className="order-cell-document" role="cell">
+                    <span className="document-cell"><span>PDF</span><b>{order.document_name ?? "Document"}</b></span>
+                    {order.retainedFiles.length > 0 && <details className="order-file-downloads">
+                      <summary>Download PDFs <ChevronDown size={15} aria-hidden="true" /></summary>
                       <ul className="print-lane-files">{order.retainedFiles.map((file) => <li key={file.id}>
                         <a className="print-lane-download" href={`/api/owner/queue/file?id=${file.id}`} download>{file.name}</a>
                       </li>)}</ul>
                     </details>}
                   </td>
-                  <td><span className={`job-status ${order.status.replaceAll("_", "-")}`}>{titleStatus(order.status)}</span></td>
-                  <td>{order.payment_status ? titleStatus(order.payment_status) : "Pending"}</td>
-                  <td><strong>{money(order.totalPrice)}</strong></td>
-                  <td><span className={`order-countdown ${expired ? "expired" : ""}`}>{awaitingPayment ? (expired ? "Expired" : countdown(order.expires_at)) : "—"}</span></td>
-                  <td>
+                  <td className="order-cell-status" role="cell"><span className={`job-status ${order.status.replaceAll("_", "-")}`}>{titleStatus(order.status)}</span></td>
+                  <td className="order-cell-payment" role="cell"><span className="order-cell-label" aria-hidden="true">Payment </span>{order.payment_status ? titleStatus(order.payment_status) : "Pending"}</td>
+                  <td className="order-cell-amount" role="cell"><strong>{money(order.totalPrice)}</strong></td>
+                  <td className="order-cell-deadline" role="cell" data-empty={!awaitingPayment}>{awaitingPayment ? <><span className="order-cell-label" aria-hidden="true">Time left </span><span className={`order-countdown ${expired ? "expired" : ""}`}>{expired ? "Expired" : countdown(order.expires_at)}</span></> : "—"}</td>
+                  <td className="order-cell-actions" role="cell">
                     {awaitingPayment && order.payment_status === "pending" && !expired && <div className="payment-actions">
                       <button type="button" disabled={busyId !== null} onClick={() => void updatePayment(order, "paid", "cash")}>Cash paid</button>
                       {manualGcash && <button type="button" disabled={busyId !== null} onClick={() => void updatePayment(order, "paid", "gcash")}>GCash paid</button>}

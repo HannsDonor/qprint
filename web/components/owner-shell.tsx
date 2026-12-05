@@ -5,11 +5,11 @@ import OwnerLogout from "@/components/owner-logout";
 import ShopStatusToggle from "@/components/shop-status-toggle";
 
 const ownerNav = [
-  { key: "dashboard", href: "/owner", label: "Dashboard", icon: LayoutDashboard },
-  { key: "services", href: "/owner/services", label: "Services & pricing", icon: Settings2 },
-  { key: "orders", href: "/owner/orders", label: "Print orders", icon: ClipboardList },
-  { key: "scanner", href: "/owner/scanner", label: "QR scanner", icon: ScanLine },
-  { key: "queue", href: "/owner/queue", label: "Printing queue", icon: ListOrdered },
+  { key: "dashboard", href: "/owner", label: "Dashboard", shortLabel: "Home", icon: LayoutDashboard },
+  { key: "services", href: "/owner/services", label: "Services & pricing", shortLabel: "Services", icon: Settings2 },
+  { key: "orders", href: "/owner/orders", label: "Print orders", shortLabel: "Orders", icon: ClipboardList },
+  { key: "scanner", href: "/owner/scanner", label: "QR scanner", shortLabel: "Scan", icon: ScanLine },
+  { key: "queue", href: "/owner/queue", label: "Printing queue", shortLabel: "Queue", icon: ListOrdered },
 ] as const;
 
 export default function OwnerShell({ children, ownerName, shopName, shopActive, active }: { children: ReactNode; ownerName: string; shopName: string; shopActive: boolean; active: "dashboard" | "services" | "orders" | "scanner" | "queue" }) {
@@ -18,10 +18,11 @@ export default function OwnerShell({ children, ownerName, shopName, shopActive, 
       <aside className="owner-sidebar">
         <Link href="/" className="owner-logo" aria-label="QPrint home"><span className="order-brand-mark" aria-hidden="true"><i /><i /><i /><i /></span><span>qprint<span>.</span></span></Link>
         <nav className="owner-nav" aria-label="Shop owner navigation">
-          {ownerNav.map(({ key, href, label, icon: Icon }) => (
+          {ownerNav.map(({ key, href, label, shortLabel, icon: Icon }) => (
             <Link key={key} href={href} className={active === key ? "active" : undefined} aria-current={active === key ? "page" : undefined}>
               <Icon className="owner-nav-icon" size={17} aria-hidden="true" />
-              {label}
+              <span className="owner-nav-label-wide">{label}</span>
+              <span className="owner-nav-label-compact">{shortLabel}</span>
             </Link>
           ))}
         </nav>

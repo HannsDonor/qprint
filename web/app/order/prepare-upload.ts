@@ -10,10 +10,10 @@ function printFilename(file: File) {
   return file.name.replace(/\.[^.]+$/, "") + ".pdf";
 }
 
-export async function preparePrintUpload(file: File, extension: string): Promise<File> {
+export async function preparePrintUpload(file: File, extension: string, signal: AbortSignal): Promise<File> {
   if (extension === ".pdf") return file;
   if (extension === ".docx") {
-    const response = await fetch("/api/orders/prepare-word", { method: "POST", body: file });
+    const response = await fetch("/api/orders/prepare-word", { method: "POST", body: file, signal });
     if (!response.ok) {
       const details = await response.json().catch(() => null);
       throw new Error(details?.error ?? "Word conversion is unavailable. Try uploading a PDF.");

@@ -8,7 +8,8 @@ import { maxPrintPresets, type PrintPreset } from "@/lib/print-presets";
 import { emptyShopHours, shopDays, type ShopHours } from "@/lib/shop-hours";
 import "./shop-print-forms.css";
 
-type ShopSettings = { section: "hours"; hours: ShopHours | null } | { section: "presets"; presets: PrintPreset[] };
+type ShopSettings = { section: "hours"; hours: ShopHours | null } | { section: "presets"; presets: PrintPreset[] }
+  | { section: "priority"; enabled: boolean; fee: string };
 const defaultHours = { opens: "08:00", closes: "17:00" };
 const blankPreset: PrintPreset = { name: "", paper: "A4", orientation: "portrait", color: "black_white" };
 
@@ -17,6 +18,45 @@ async function saveShopSettings(settings: ShopSettings) {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings),
   });
   if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? "Could not save the settings.");
+}
+
+export function PriorityForm({ initialEnabled, initialFee }: { initialEnabled: boolean; initialFee: string }) {
+  const [enabled, setEnabled] = useState(initialEnabled);
+  const [fee, setFee] = useState(initialFee);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setSaved(false);
+    setError("");
+    try {
+      await saveShopSettings({ section: "priority", enabled, fee });
+      setSaved(true);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not save priority printing settings.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="owner-settings-panel" aria-labelledby="shop-priority-title">
+    <h2 id="shop-priority-title">Priority printing</h2>
+    <p>Paid priority orders move ahead of standard orders waiting to print.</p>
+    <form className="shop-print-form" onSubmit={submit} onChange={() => { setSaved(false); setError(""); }}>
+      <label className="shop-print-check"><input type="checkbox" checked={enabled} disabled={busy} onChange={(event) => setEnabled(event.target.checked)} /> Offer priority printing</label>
+      <label>Fee per order (₱) <input type="number" inputMode="decimal" min="0" max="99999999.99" step="0.01" required disabled={busy}
+        value={fee} onChange={(event) => setFee(event.target.value)} /></label>
+      <div className="shop-print-actions">
+        <Button type="submit" disabled={busy}>{busy ? "Saving…" : "Save priority settings"}</Button>
+        {saved && <span role="status">Priority settings saved.</span>}
+      </div>
+      {error && <p className="scanner-error" role="alert">{error}</p>}
+    </form>
+  </section>;
 }
 
 export function HoursForm({ initialHours }: { initialHours: ShopHours | null }) {

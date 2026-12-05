@@ -164,6 +164,11 @@
 .owner-daily-summary[open] .daily-summary-collected { animation: qp-enter 270ms var(--qp-ease) 325ms backwards; }
 .owner-daily-summary[open] .daily-summary-orders > div:not(.daily-summary-collected) { animation: qp-enter 260ms var(--qp-ease) 390ms backwards; }
 
+@media (max-width: 480px) {
+  .daily-summary-heading { grid-template-columns: minmax(44px, 1fr) auto minmax(44px, 1fr); }
+  .daily-summary-close { width: 44px; height: 44px; }
+}
+
 @keyframes daily-summary-rise {
   from { opacity: 0; transform: translateY(calc(50dvh + 50%)) scale(.96); animation-timing-function: cubic-bezier(.25, .38, .32, .98); }
   70% { opacity: 1; transform: translateY(-7px) scale(1.025); animation-timing-function: ease-in-out; }

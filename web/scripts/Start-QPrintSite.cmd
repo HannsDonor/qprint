@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-set "qprintNode=%ProgramW6432%\nodejs\node.exe"
-if not exist "%qprintNode%" set "qprintNode=%ProgramFiles%\nodejs\node.exe"
+set "qprintNode=%ProgramFiles%\nodejs\node.exe"
+if defined ProgramW6432 if exist "%ProgramW6432%\nodejs\node.exe" set "qprintNode=%ProgramW6432%\nodejs\node.exe"
 if not exist "%qprintNode%" set "qprintNode=node.exe"
 if not defined RAYON_NUM_THREADS set "RAYON_NUM_THREADS=2"
 if not defined UV_THREADPOOL_SIZE set "UV_THREADPOOL_SIZE=2"

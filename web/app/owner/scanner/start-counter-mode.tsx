@@ -25,8 +25,8 @@ export default function StartCounterMode() {
   }
 
   return <div className="counter-mode-control">
-    <Button type="button" variant="outline" disabled={busy} onClick={() => void start()}>{busy ? "Opening counter mode…" : "Hand off to staff"}</Button>
-    <p>Switch this browser to scanning and payments. Owner access requires signing in again.</p>
+    <Button type="button" variant="outline" aria-describedby="counter-mode-sign-in" disabled={busy} onClick={() => void start()}>{busy ? "Opening…" : "Hand off to staff"}</Button>
+    <small id="counter-mode-sign-in">Sign in again for owner access.</small>
     {error && <p className="scanner-error" role="alert">{error}</p>}
   </div>;
 }

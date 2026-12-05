@@ -11,7 +11,7 @@ async function ScannerContent() {
   const queue = await getOwnerQueue(owner.shopId);
   const content = (
     <div className="owner-page-content">
-      <div className="owner-page-heading"><div><h1>Counter scanner</h1><p>Customers can present their order QR here to pay or collect their prints.</p></div>
+      <div className="owner-page-heading"><h1>Counter scanner</h1>
         {!owner.counterOnly && <StartCounterMode />}
       </div>
       <Scanner initialQueue={queue} />

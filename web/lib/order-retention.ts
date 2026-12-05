@@ -1,4 +1,4 @@
-export const paymentWindowHours = 72;
+export const paymentWindowHours = 1;
 export const paidFileRetentionDays = 7;
 export const collectedFileRetentionHours = 24;
 

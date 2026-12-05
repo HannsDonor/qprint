@@ -1,15 +1,23 @@
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, MapPin } from "lucide-react";
 import { Suspense } from "react";
+import { listPrintShops } from "@/lib/print-shops";
 import OrderFlow from "./order-flow";
 import "./order-flow.css";
 
 async function OrderForShop({ searchParams }: { searchParams: PageProps<"/order">["searchParams"] }) {
-  const { shop, draft } = await searchParams;
+  const { shop } = await searchParams;
   const id = typeof shop === "string" && /^\d+$/.test(shop) ? Number(shop) : undefined;
   const shopId = id && Number.isSafeInteger(id) ? id : undefined;
-  const draftId = typeof draft === "string" && /^\d+$/.test(draft) ? draft : undefined;
-  return <OrderFlow key={`${shopId ?? ""}:${draftId ?? ""}`} shopId={shopId} draftId={draftId} />;
+  const shops = shopId ? await listPrintShops().catch(() => []) : [];
+  const selectedShop = shops.find(({ id }) => id === shopId);
+  return <>
+    {selectedShop && <div className="order-selected-shop">
+      <MapPin size={16} aria-hidden="true" />
+      <span><span className="sr-only">Selected shop </span><strong>{selectedShop.name}</strong></span>
+    </div>}
+    <OrderFlow key={shopId} shopId={shopId} />
+  </>;
 }
 
 export default function OrderPage({ searchParams }: PageProps<"/order">) {
@@ -23,9 +31,9 @@ export default function OrderPage({ searchParams }: PageProps<"/order">) {
       </header>
       <section className="order-shell">
         <div className="order-heading">
-          <h1>Print order</h1>
+          <h1>Print documents</h1>
         </div>
-        <Suspense fallback={<p className="shop-list-message" role="status">Opening your print order…</p>}>
+        <Suspense fallback={<p className="shop-list-message" role="status">Loading print settings…</p>}>
           <OrderForShop searchParams={searchParams} />
         </Suspense>
       </section>

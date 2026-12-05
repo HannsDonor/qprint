@@ -66,11 +66,34 @@ namespace QPrint {
         [DllImport("winspool.drv", EntryPoint = "EnumJobsW", SetLastError = true)]
         private static extern bool EnumJobs(IntPtr handle, uint first, uint count, uint level, IntPtr buffer, uint size, out uint needed, out uint returned);
 
+        [DllImport("winspool.drv", EntryPoint = "SetJobW", ExactSpelling = true, SetLastError = true)]
+        private static extern bool SetJob(IntPtr handle, uint jobId, uint level, IntPtr job, uint command);
+
         public static Snapshot Read(string name) {
             IntPtr handle;
             if (!OpenPrinter(name, out handle, IntPtr.Zero)) throw new Win32Exception();
             try {
                 return new Snapshot { Status = ReadStatus(handle), Jobs = ReadJobs(handle) };
+            } finally {
+                ClosePrinter(handle);
+            }
+        }
+
+        public static bool Cancel(string name, string documentName) {
+            const uint JobDeletingOrDeleted = 0x00000104;
+            const uint JobPrinted = 0x00000080;
+            const uint JobControlDelete = 5;
+            IntPtr handle;
+            if (!OpenPrinter(name, out handle, IntPtr.Zero)) throw new Win32Exception();
+            try {
+                foreach (Job job in ReadJobs(handle)) {
+                    if (!String.Equals(job.Document, documentName, StringComparison.Ordinal)) continue;
+                    if ((job.Status & JobDeletingOrDeleted) != 0) return true;
+                    if ((job.Status & JobPrinted) != 0) return false;
+                    if (!SetJob(handle, job.Id, 0, IntPtr.Zero, JobControlDelete)) throw new Win32Exception();
+                    return true;
+                }
+                return false;
             } finally {
                 ClosePrinter(handle);
             }
@@ -149,10 +172,12 @@ function Read-QPrintSnapshot {
     $jobs = @(foreach ($job in ($snapshot.Jobs | Sort-Object Position, Id | Select-Object -First 50)) {
         try { $submitted = $job.Submitted.AsUtc().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') } catch { continue }
         $orderCode = if ($job.Document -match '(?i)\b(QP-[0-9a-f]{10})\b') { $Matches[1].ToUpperInvariant() } else { $null }
+        $attemptId = if ($job.Document -cmatch '^QP-[A-F0-9]{10} \[([a-f0-9]{32})\]$') { $Matches[1] } else { $null }
         @{
             spoolId = $job.Id
             submitted = $submitted
             orderCode = $orderCode
+            attemptId = $attemptId
             status = Get-JobLabel $job.Status
             totalPages = $job.TotalPages
             pagesPrinted = $job.PagesPrinted
@@ -160,7 +185,7 @@ function Read-QPrintSnapshot {
     })
     $status = if ($null -eq $snapshot.Status) { 'Status unavailable' } else { Get-PrinterLabel $snapshot.Status }
     if ($status -in 'Status unavailable', 'No issue reported' -and 'Printing' -in $jobs.status) { $status = 'Printing' }
-    @{ name = $PrinterName; status = $status; jobs = $jobs }
+    @{ name = $PrinterName; status = $status; jobs = $jobs; canCancelPrint = $true }
 }
 
 if ($Probe) {
@@ -239,27 +264,40 @@ function Get-QPrintPrinterInventory {
     return $script:printerInventory
 }
 
-function Publish-QPrintSnapshot($Report) {
+function Publish-QPrintSnapshot($Report, [int]$TimeoutSec = 8) {
     $Report.canPrint = [bool]$PdfRenderer
     $Report.mixedColor = $Report.canPrint
     $Report.canTestPrint = $Report.canPrint
     $inventory = Get-QPrintPrinterInventory
     $Report.installed = $inventory.installed
     $Report.capabilities = $inventory.capabilities
-    Invoke-RestMethod -UseBasicParsing -Method Post -Uri $endpoint -TimeoutSec 8 -MaximumRedirection 0 -Headers $headers `
+    Invoke-RestMethod -UseBasicParsing -Method Post -Uri $endpoint -TimeoutSec $TimeoutSec -MaximumRedirection 0 -Headers $headers `
         -ContentType 'application/json; charset=utf-8' -Body ($Report | ConvertTo-Json -Depth 5 -Compress)
 }
 
-function Send-QPrintDispatch($Body) {
-    Invoke-RestMethod -UseBasicParsing -Method Post -Uri $dispatchEndpoint -TimeoutSec 15 -MaximumRedirection 0 -Headers $headers `
+function Send-QPrintDispatch($Body, [int]$TimeoutSec = 15) {
+    Invoke-RestMethod -UseBasicParsing -Method Post -Uri $dispatchEndpoint -TimeoutSec $TimeoutSec -MaximumRedirection 0 -Headers $headers `
         -ContentType 'application/json; charset=utf-8' -Body ($Body | ConvertTo-Json -Depth 5 -Compress)
 }
 
-function Update-QPrintPrintProgress($Command, [Diagnostics.Stopwatch]$Clock) {
+function Update-QPrintPrintProgress($Command, [Diagnostics.Stopwatch]$Clock, [int]$TimeoutSec = 15) {
     if ($Command.testPrint -eq $true -or $Clock.Elapsed.TotalSeconds -lt 25) { return }
     $Clock.Restart()
     $Command.action = 'progress'
-    Send-QPrintDispatch $Command | Out-Null
+    Send-QPrintDispatch $Command $TimeoutSec
+}
+
+function Complete-QPrintCancellation($Attempt, [bool]$Aborted = $false) {
+    if ($Attempt.attemptId -cnotmatch '^[a-f0-9]{32}$' -or $Attempt.jobCode -cnotmatch '^QP-[A-F0-9]{10}$') {
+        throw 'The server returned an invalid print cancellation.'
+    }
+    $documentName = '{0} [{1}]' -f $Attempt.jobCode, $Attempt.attemptId
+    try {
+        $canceled = [QPrint.WindowsSpooler]::Cancel($PrinterName, $documentName) -or $Aborted
+    } catch {
+        $canceled = $false
+    }
+    Send-QPrintDispatch @{ action = 'cancel-result'; attemptId = $Attempt.attemptId; canceled = $canceled } | Out-Null
 }
 
 function Send-NextQPrintJob {
@@ -273,10 +311,11 @@ function Send-NextQPrintJob {
     $command = @{ attemptId = $attempt.attemptId; lease = $attempt.lease; action = 'pdf' }
     if ($attempt.testPrint -eq $true) { $command.testPrint = $true }
     $progressClock = [Diagnostics.Stopwatch]::StartNew()
-    $onPagePrepared = { Update-QPrintPrintProgress $command $progressClock }
+    $onPagePrepared = { Update-QPrintPrintProgress $command $progressClock | Out-Null }
     $settings = $attempt.settings
     $directory = Join-Path ([IO.Path]::GetTempPath()) ('qprint-' + [Guid]::NewGuid().ToString('N'))
     $authorized = $false
+    $aborted = $false
     $result = 'failed'
     $message = $null
     try {
@@ -309,11 +348,20 @@ function Send-NextQPrintJob {
         Send-QPrintDispatch $command | Out-Null
         $authorized = $true
         $progressClock.Restart()
-        $onPageSent = [Action]{
-            # A missed update after Windows accepted the job must not interrupt printing.
-            try { Update-QPrintPrintProgress $command $progressClock } catch { }
+        $reportClock = [Diagnostics.Stopwatch]::StartNew()
+        $shouldCancel = [Func[bool]]{
+            if ($attempt.testPrint -eq $true -or $reportClock.Elapsed.TotalSeconds -lt 3) { return $false }
+            $reportClock.Restart()
+            try {
+                $reported = Publish-QPrintSnapshot (Read-QPrintSnapshot) 2
+                if ($reported.cancelPrint.attemptId -ceq $attempt.attemptId) { return $true }
+            } catch { }
+            try { return (Update-QPrintPrintProgress $command $progressClock 2).cancelPrint -eq $true }
+            catch { return $false }
         }
-        [QPrint.PdfPrinter]::Send($PrinterName, $attempt.jobCode, $settings.paper, $settings.color, $settings.orientation, [int]$settings.copies, [string[]]$pages, $pageColors, $onPageSent)
+        $documentName = if ($attempt.testPrint -eq $true) { $attempt.jobCode } else { '{0} [{1}]' -f $attempt.jobCode, $attempt.attemptId }
+        $aborted = -not [QPrint.PdfPrinter]::Send($PrinterName, $documentName, $settings.paper, $settings.color, $settings.orientation,
+            [int]$settings.copies, [string[]]$pages, $pageColors, $shouldCancel)
         $result = 'submitted'
     } catch {
         $result = if ($authorized) { 'review' } else { 'failed' }
@@ -324,6 +372,10 @@ function Send-NextQPrintJob {
             Get-ChildItem -LiteralPath $directory -File | ForEach-Object { Remove-Item -LiteralPath $_.FullName -ErrorAction SilentlyContinue }
             Remove-Item -LiteralPath $directory -ErrorAction SilentlyContinue
         }
+    }
+    if ($aborted) {
+        Complete-QPrintCancellation $attempt $true
+        return
     }
     $command.action = 'finish'
     $command.state = $result
@@ -404,6 +456,8 @@ try {
             $stage = 'print dispatch'
             if ($reported.printerName -is [string] -and $reported.printerName -and $reported.printerName -cne $PrinterName) {
                 $PrinterName = $reported.printerName
+            } elseif ($reported.cancelPrint) {
+                Complete-QPrintCancellation $reported.cancelPrint
             } elseif ($PdfRenderer -and (-not $checkedPrintRecovery -or ($report.status -eq 'No issue reported' -and $report.jobs.Count -eq 0))) {
                 Send-NextQPrintJob
                 $checkedPrintRecovery = $true

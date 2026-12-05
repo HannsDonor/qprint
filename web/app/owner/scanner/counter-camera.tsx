@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { createQrReader } from "./scan-qr";
+import { rememberCameraAutoStart, shouldAutoStartCamera } from "./camera-preference";
 
 type CameraState = "off" | "opening" | "active";
 const frameInterval = 180;
@@ -17,6 +18,10 @@ function savedCameraId() {
 
 function saveCameraId(value: string) {
   try { window.localStorage.setItem(cameraPreference, value); } catch { /* Camera selection still works on this page. */ }
+}
+
+function cameraStorage() {
+  try { return window.localStorage; } catch { return undefined; }
 }
 
 async function listCameras() {
@@ -124,7 +129,7 @@ export default function CounterCamera({ paused, onRead }: { paused: boolean; onR
     const timer = window.setTimeout(() => {
       const saved = savedCameraId();
       setCameraId(saved);
-      void startCamera(saved);
+      if (shouldAutoStartCamera(cameraStorage())) void startCamera(saved);
     }, 0);
     return () => {
       mounted = false;
@@ -139,7 +144,6 @@ export default function CounterCamera({ paused, onRead }: { paused: boolean; onR
   function selectCamera(value: string) {
     setCameraId(value);
     saveCameraId(value);
-    void startCamera(value);
   }
 
   const ready = state === "active" && !paused;
@@ -151,7 +155,7 @@ export default function CounterCamera({ paused, onRead }: { paused: boolean; onR
       <CardHeader className="scanner-card-header">
         <div>
           <CardTitle className="scanner-card-title"><ScanLine /> Counter scanner</CardTitle>
-          <CardDescription>The camera opens automatically on this screen.</CardDescription>
+          <CardDescription>Stop the camera to keep it off until you start it again.</CardDescription>
         </div>
         <Badge variant={ready ? "default" : "secondary"} className="scanner-status-badge" role="status">{label}</Badge>
       </CardHeader>
@@ -171,8 +175,14 @@ export default function CounterCamera({ paused, onRead }: { paused: boolean; onR
           </label>
           <div className="scanner-button-row">
             {state === "off"
-              ? <Button type="button" onClick={() => void startCamera(cameraId)}><Camera /> Start camera</Button>
-              : <Button type="button" variant="outline" onClick={stopCamera}><StopCircle /> Stop scanner</Button>}
+              ? <Button type="button" onClick={() => {
+                rememberCameraAutoStart(true, cameraStorage());
+                void startCamera(cameraId);
+              }}><Camera /> Start camera</Button>
+              : <Button type="button" variant="outline" onClick={() => {
+                rememberCameraAutoStart(false, cameraStorage());
+                stopCamera();
+              }}><StopCircle /> Stop scanner</Button>}
           </div>
           {error && <p className="scanner-error" role="alert">{error}</p>}
         </div>

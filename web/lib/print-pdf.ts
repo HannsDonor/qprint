@@ -41,7 +41,7 @@ export async function readPrintPageLayouts(pdf: PDFDocument): Promise<PrintPageL
   });
 }
 
-export async function fitPrintPreview(source: PDFDocument, paper: string | readonly string[], orientation: PrintOrientation, signal?: AbortSignal) {
+export async function fitPrintPreview(source: PDFDocument, paper: string | readonly string[], orientation: PrintOrientation | readonly PrintOrientation[], signal?: AbortSignal) {
   const { PDFDocument, degrees } = await import("pdf-lib");
   const preview = await PDFDocument.create();
   for (const [index, page] of source.getPages().entries()) {
@@ -49,7 +49,8 @@ export async function fitPrintPreview(source: PDFDocument, paper: string | reado
     const size = typeof paper === "string" ? paper : paper[index];
     if (!printPaperSizes.includes(size)) throw new Error("Choose a paper size to preview.");
     const [shortSide, longSide] = paperSizes[size];
-    const [width, height] = (orientation === "landscape" ? [longSide, shortSide] : [shortSide, longSide]).map((dimension) => dimension * 0.72);
+    const layout = typeof orientation === "string" ? orientation : orientation[index];
+    const [width, height] = (layout === "landscape" ? [longSide, shortSide] : [shortSide, longSide]).map((dimension) => dimension * 0.72);
     const { box, rotation, width: pageWidth, height: pageHeight } = visiblePage(page);
     const sheet = preview.addPage([width, height]);
     if (!page.node.Contents()) continue;

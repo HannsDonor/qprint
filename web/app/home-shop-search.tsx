@@ -1,15 +1,13 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
-import { ArrowUpRight, LoaderCircle, MapPin, Printer, Search, Upload } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { MapPin, Printer, Search } from "lucide-react";
 import { printColorLabels, type PrintColor } from "@/lib/print-colors";
 import { nextOpeningMessage } from "@/lib/shop-hours";
-import HomeShopMap from "./home-shop-map";
-import { stageOrderUpload } from "./order/order-upload";
-import { acceptedUploadTypes } from "./order/prepare-upload";
+import HomeUploadStatus from "./home-upload-status";
 
-export type ShopSummary = {
+type ShopSummary = {
   id: number;
   name: string;
   address: string;
@@ -21,14 +19,9 @@ const currency = new Intl.NumberFormat("en-PH", { style: "currency", currency: "
 const exampleIntervalMs = 10_000;
 
 export default function HomeShopSearch({ shops, exampleNames }: { shops: ShopSummary[]; exampleNames: string[] }) {
-  const router = useRouter();
   const [query, setQuery] = useState("");
   const [focused, setFocused] = useState(false);
   const [exampleIndex, setExampleIndex] = useState(0);
-  const [uploadingShop, setUploadingShop] = useState<number>();
-  const [openingOrder, startTransition] = useTransition();
-  const filePicker = useRef<HTMLInputElement>(null);
-  const selectedShop = useRef<number>(null);
   const exampleCount = exampleNames.length;
   const exampleName = exampleNames[exampleIndex] ?? exampleNames[0];
   const search = query.trim().toLowerCase();
@@ -40,53 +33,34 @@ export default function HomeShopSearch({ shops, exampleNames }: { shops: ShopSum
     return () => window.clearInterval(timer);
   }, [query, focused, exampleCount]);
 
-  function chooseFiles(shopId: number) {
-    selectedShop.current = shopId;
-    filePicker.current?.click();
-  }
-
-  function openOrder(input: HTMLInputElement) {
-    const files = Array.from(input.files ?? []);
-    input.value = "";
-    const shopId = selectedShop.current;
-    if (!files.length || shopId === null) return;
-    const draft = stageOrderUpload(files);
-    setUploadingShop(shopId);
-    startTransition(() => router.push(`/order?shop=${shopId}&draft=${draft}`));
-  }
-
   return <>
     <label className="home-search-label" htmlFor="home-shop-query">Shop name or location</label>
-    <div className="home-shop-toolbar">
-      <div className="home-shop-filter" role="search" aria-label="Print shops">
-        <Search size={20} aria-hidden="true" />
-        <input type="search" id="home-shop-query" value={query} onChange={(event) => setQuery(event.target.value)}
-          onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-          aria-controls="home-shop-results" placeholder={exampleName ? `e.g. ${exampleName}` : "Search shops"} />
-      </div>
-      <HomeShopMap shops={matches} />
+    <div className="home-shop-filter" role="search" aria-label="Print shops">
+      <Search size={20} aria-hidden="true" />
+      <input type="search" id="home-shop-query" value={query} onChange={(event) => setQuery(event.target.value)}
+        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+        aria-controls="home-shop-results" placeholder={exampleName ? `e.g. ${exampleName}` : "Search shops"} />
     </div>
-    <input ref={filePicker} type="file" accept={acceptedUploadTypes} multiple hidden onChange={(event) => openOrder(event.currentTarget)} />
-    <span className="sr-only" role="status">{openingOrder ? "Opening your print order." : ""}</span>
     <div id="home-shop-results">
       {matches.length ? <ul className="home-shop-results" aria-label={search ? "Matching print shops" : "Print shops"} role="list">
         {matches.map((shop) => <li className="home-shop-card" key={shop.id}>
-          <span className="home-shop-mark"><Printer size={25} aria-hidden="true" /></span>
-          <h3>{shop.name}</h3>
-          <p className="home-shop-address"><MapPin size={15} aria-hidden="true" /> <span>{shop.address}</span></p>
-          {!shop.availability.open && <p className="home-shop-hours">{nextOpeningMessage(shop.availability.opensAt)}</p>}
-          <dl className="home-shop-rates">
+          <div className="home-shop-info">
+            <span className="home-shop-mark"><Printer size={21} aria-hidden="true" /></span>
+            <div className="home-shop-details">
+              <h3>{shop.name}</h3>
+              <p className="home-shop-address"><MapPin size={14} aria-hidden="true" /> <span>{shop.address}</span></p>
+              {!shop.availability.open && <p className="home-shop-hours">{nextOpeningMessage(shop.availability.opensAt)}</p>}
+            </div>
+          </div>
+          {shop.rates.length > 0 && <dl className="home-shop-rates">
             {shop.rates.map(({ mode, price, varies }) => <div key={mode}>
               <dt>{printColorLabels[mode]}</dt>
-              <dd>{varies && "From "}<strong>{currency.format(price)}</strong> / page</dd>
+              <dd>{varies && "From "}<strong>{currency.format(price)}</strong><span> / page</span></dd>
             </div>)}
-          </dl>
-          <button type="button" className="home-shop-upload" disabled={openingOrder} onClick={() => chooseFiles(shop.id)}
-            aria-label={`Upload files for ${shop.name}`}>
-            {openingOrder && uploadingShop === shop.id ? <LoaderCircle size={16} aria-hidden="true" className="motion-safe:animate-spin" /> : <Upload size={16} aria-hidden="true" />}
-            <span>{openingOrder && uploadingShop === shop.id ? "Opening order…" : "Upload files"}</span>
-            <ArrowUpRight size={16} aria-hidden="true" className="home-upload-arrow" />
-          </button>
+          </dl>}
+          <Link className="home-shop-select" href={`/order?shop=${shop.id}`} aria-label={`Select shop: ${shop.name}`}>
+            Select shop <HomeUploadStatus />
+          </Link>
         </li>)}
       </ul> : <p className="home-shop-message" role="status">{shops.length ? "No shops match your search." : "No print shops are listed yet."}</p>}
     </div>

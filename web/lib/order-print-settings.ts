@@ -7,7 +7,7 @@ import { readPaperRuns, type PaperRun } from "@/lib/paper-runs";
 
 export class OrderSettingsError extends Error {}
 
-type Settings = { paper_size: string; color_mode: PrintColorMode; copies: number; orientation: PrintOrientation; paper_sizes?: string[] };
+type Settings = { paper_size: string; color_mode: PrintColorMode; copies: number; orientation: PrintOrientation; paper_sizes?: string[]; per_file_settings?: boolean };
 type EditableDocument = {
   id: number; original_filename: string; page_count: number; expires_at: Date | null;
   deleted_at: Date | null; page_ranges: PrintRange[];
@@ -20,8 +20,9 @@ export type PrintSettingsEditorData = {
 };
 
 export async function readOrderPrintSettings(connection: Pick<Pool, "query">, jobId: number) {
-  const [[saved]] = await connection.query<(RowDataPacket & Settings & { paper_runs: PaperRun[] | string | null })[]>(
-    "SELECT paper_size, color_mode, copies, orientation, paper_runs FROM print_settings WHERE job_id = ?", [jobId],
+  const [[saved]] = await connection.query<(RowDataPacket & Settings & { paper_runs: PaperRun[] | string | null; priority: number })[]>(
+    `SELECT p.paper_size, p.color_mode, p.copies, p.orientation, p.paper_runs, (j.print_type = 'priority') AS priority
+      FROM print_settings p JOIN print_jobs j ON j.id = p.job_id WHERE p.job_id = ?`, [jobId],
   );
   const [rows] = await connection.query<(RowDataPacket & Omit<EditableDocument, "page_ranges"> & {
     page_ranges: PrintRange[] | string | null;
@@ -31,7 +32,8 @@ export async function readOrderPrintSettings(connection: Pick<Pool, "query">, jo
   const paperRuns = readPaperRuns(saved.paper_runs);
   const settings: Settings = {
     paper_size: saved.paper_size, color_mode: saved.color_mode, copies: saved.copies, orientation: saved.orientation,
-    ...(paperRuns.length ? { paper_sizes: paperRuns.map((run) => run.paper) } : {}),
+    ...(paperRuns.length ? { paper_sizes: [...new Set(paperRuns.map((run) => run.paper))] } : {}),
+    ...(paperRuns.some((run) => run.copies !== undefined || run.orientation !== undefined) ? { per_file_settings: true } : {}),
   };
   const documents = rows.map((row) => ({
     ...row,
@@ -42,7 +44,7 @@ export async function readOrderPrintSettings(connection: Pick<Pool, "query">, jo
     documents.map(({ id, page_ranges }) => [id, page_ranges.map(({ start, end, color }) => [start, end, color])]),
     ...(paperRuns.length ? [paperRuns] : []),
   ])).digest("hex");
-  return { settings, documents, revision, paperRuns };
+  return { settings, documents, revision, paperRuns, priority: Boolean(saved.priority) };
 }
 
 type OrderPrintSettings = NonNullable<Awaited<ReturnType<typeof readOrderPrintSettings>>>;
@@ -75,6 +77,9 @@ export async function saveOrderPrintSettings(connection: PoolConnection, jobId: 
   paper: unknown; orientation: unknown; copies: unknown; color: unknown; files?: unknown;
 }) {
   const { paper, orientation, copies, color, files } = edits;
+  if (current.settings.per_file_settings && (copies !== current.settings.copies || orientation !== current.settings.orientation)) {
+    throw new OrderSettingsError("To change the layout or copies for individual files, create a new print job.");
+  }
   if (current.paperRuns.length && (paper !== current.settings.paper_size || files !== undefined)) {
     throw new OrderSettingsError("To change paper sizes or page ranges, start a new mixed-paper order.");
   }

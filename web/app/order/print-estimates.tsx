@@ -1,42 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { estimatePrintTotal, type PaperEstimate } from "@/lib/print-estimate";
+import { estimateShopPrintTotal, printerSupportsEstimate, type PaperEstimate } from "@/lib/print-estimate";
 import type { PrintShop } from "@/lib/print-shops";
 import { nextOpeningMessage } from "@/lib/shop-hours";
 
 const money = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
 
-export default function PrintEstimates({ runs, copies, preferredShopId }: {
-  runs: PaperEstimate[]; copies: number; preferredShopId?: number;
+export default function PrintEstimates({ shops, runs, preferredShopId, priority }: {
+  shops: PrintShop[] | null | undefined; runs: PaperEstimate[]; preferredShopId?: number; priority: boolean;
 }) {
-  const [shops, setShops] = useState<PrintShop[] | null>();
-  useEffect(() => {
-    const controller = new AbortController();
-    async function loadRates() {
-      try {
-        const response = await fetch("/api/shops?view=print-order", { signal: controller.signal, cache: "no-store" });
-        if (!response.ok) throw new Error("Prices are unavailable.");
-        const result = await response.json();
-        if (!Array.isArray(result.shops)) throw new Error("Prices are unavailable.");
-        if (!controller.signal.aborted) setShops(result.shops);
-      } catch {
-        if (!controller.signal.aborted) setShops(null);
-      }
-    }
-    void loadRates();
-    return () => controller.abort();
-  }, []);
-
   const preferred = shops?.find((shop) => shop.id === preferredShopId);
-  function printerSupports(shop: PrintShop) {
-    const printer = shop.live?.printer;
-    return !printer || runs.every(({ paper, pages }) => printer.paperSizes.includes(paper) && (pages.colored === 0 || printer.color));
-  }
-  const preferredTotal = preferred ? estimatePrintTotal(preferred.prices, runs, copies) : null;
+  const preferredTotal = preferred ? estimateShopPrintTotal(preferred, runs, priority) : null;
   const estimates = shops?.flatMap((shop) => {
-    if (shop.id === preferredShopId || !printerSupports(shop)) return [];
-    const total = estimatePrintTotal(shop.prices, runs, copies);
+    if (shop.id === preferredShopId || !printerSupportsEstimate(shop, runs)) return [];
+    const total = estimateShopPrintTotal(shop, runs, priority);
     return total === null ? [] : [{ shop, total, confirmed: Boolean(shop.live?.available && shop.live.printer) }];
   }).sort((a, b) => Number(b.shop.availability.open) - Number(a.shop.availability.open)
     || Number(b.confirmed) - Number(a.confirmed)
@@ -52,8 +29,10 @@ export default function PrintEstimates({ runs, copies, preferredShopId }: {
         <strong>{preferred.name}</strong><small>{preferred.address}</small>
         {!preferred.availability.open && <small>{nextOpeningMessage(preferred.availability.opensAt)}</small>}
       </div>
-      {preferredTotal !== null ? <b>{money.format(preferredTotal / 100)}</b> : <p>This shop doesn’t list a price for these settings.</p>}
-      {!printerSupports(preferred) && <p>This shop’s printer doesn’t currently support these settings.</p>}
+      {preferredTotal !== null ? <div className="estimate-amount"><b>{money.format(preferredTotal / 100)}</b>
+        {priority && <small>Priority fee {money.format((preferred.priorityFeeCents ?? 0) / 100)}</small>}</div>
+        : <p>{priority && preferred.priorityFeeCents == null ? "This shop doesn’t offer priority printing." : "This shop doesn’t list a price for these settings."}</p>}
+      {!printerSupportsEstimate(preferred, runs) && <p>This shop’s printer doesn’t currently support these settings.</p>}
     </div>}
     {estimates.length > 0 && <>
       {preferred && <h4>Other print shops</h4>}
@@ -64,9 +43,10 @@ export default function PrintEstimates({ runs, copies, preferredShopId }: {
         return <li key={shop.id}>
           <span><strong>{shop.name}</strong><small>{shop.address}</small>
             <small>{!shop.availability.open ? nextOpeningMessage(shop.availability.opensAt)
-              : confirmed ? wait : "Check printer availability with the shop"}</small>
+              : priority ? "Priority printing available" : confirmed ? wait : "Check printer availability with the shop"}</small>
           </span>
-          <b>{money.format(total / 100)}</b>
+          <span className="estimate-amount"><b>{money.format(total / 100)}</b>
+            {priority && <small>Priority fee {money.format((shop.priorityFeeCents ?? 0) / 100)}</small>}</span>
         </li>;
       })}
       </ul>

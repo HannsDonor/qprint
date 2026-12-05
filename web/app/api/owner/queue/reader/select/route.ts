@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2/promise";
 import { findOwnerShop } from "@/lib/owner-data";
-import { awaitingSpoolerUpdate, busyDispatchStates, effectivePrintState, printTransaction, type DispatchRow } from "@/lib/print-dispatch";
+import { awaitingSpoolerUpdate, busyDispatchStates, printDispatchBusy, printTransaction, type DispatchRow } from "@/lib/print-dispatch";
 import { getPrinterMonitor } from "@/lib/printer-monitor";
 import { printerTestStatus, readPrinterTest } from "@/lib/printer-test";
 import { isSameOrigin } from "@/lib/same-origin";
@@ -26,11 +26,11 @@ export async function POST(request: Request) {
       const reject = (error: string) => NextResponse.json({ error }, { status: 409 });
       if (!selectable || !printer?.installed?.includes(name)) return reject("Connect the updated reader and choose a printer from its Windows list.");
       if (printer.jobs.length) return reject("Wait until the current Windows print job is clear.");
-      const [dispatches] = await connection.query<DispatchRow[]>(`SELECT d.state, d.updated_ms
+      const [dispatches] = await connection.query<DispatchRow[]>(`SELECT d.*
         FROM shop_print_dispatches d JOIN print_jobs j ON j.id = d.job_id
-        WHERE d.shop_id = ? AND j.status IN ('queued','printing') AND d.state IN ('requested','preparing','sending','submitted')`, [shop.shopId]);
+        WHERE d.shop_id = ? AND j.status IN ('queued','printing') AND d.state IN ('requested','preparing','sending','submitted','review')`, [shop.shopId]);
       const test = await readPrinterTest(shop.shopId, connection);
-      if (dispatches.some((row) => busyDispatchStates.includes(effectivePrintState(row)))
+      if (dispatches.some(printDispatchBusy)
         || (test && busyDispatchStates.includes(printerTestStatus(test)))
         || awaitingSpoolerUpdate(test ? [...dispatches, test] : dispatches, lastSeen)) {
         return reject("Wait until the current print request is finished.");

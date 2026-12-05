@@ -4,6 +4,7 @@ export type WindowsJob = {
   key: string;
   spoolId: number;
   orderCode: string | null;
+  attemptId?: string;
   status: string;
   totalPages: number | null;
   pagesPrinted: number | null;
@@ -11,10 +12,12 @@ export type WindowsJob = {
 
 export type PrinterCapabilities = { paperSizes: string[]; color: boolean };
 export type PrinterView = {
-  name: string; status: string; jobs: WindowsJob[]; canPrint?: boolean; mixedColor?: boolean; canTestPrint?: boolean;
+  name: string; status: string; jobs: WindowsJob[]; canPrint?: boolean; mixedColor?: boolean; canTestPrint?: boolean; canCancelPrint?: boolean;
   installed?: string[]; capabilities?: PrinterCapabilities; switchingTo?: string;
 };
 export type DispatchState = "requested" | "preparing" | "sending" | "submitted" | "failed" | "review";
+export type PrintCancellation = "requested" | "canceled" | "unconfirmed";
+type PrintAttempt = { attemptId: string; state: DispatchState; cancellation?: PrintCancellation | null };
 
 export type QueueFile = { id: number; name: string; ranges: PrintRange[] };
 
@@ -22,13 +25,14 @@ export type QueueJob = {
   id: number;
   job_code: string;
   totalPrice: number;
+  priority?: boolean;
   document_name: string | null;
   position: number | null;
   status: "printing" | "queued";
   files: QueueFile[];
   settings: { paper: string; color: string; copies: number; orientation: string } | null;
   print: WindowsJob | null;
-  dispatch?: { state: DispatchState; error: string | null; held?: boolean; reprintPages?: number[] | null };
+  dispatch?: PrintAttempt & { error: string | null; held?: boolean; reprintPages?: number[] | null };
   manualLinked?: boolean;
   outputCheck?: boolean;
   paperRun?: { index: number; total: number };
@@ -46,11 +50,37 @@ export type PrintQueueData = {
   printerTest?: { state: DispatchState; error: string | null } | null;
 };
 
+export type CounterOrder = { jobCode: string; total: string | null; priority?: boolean };
+export type QueueSelection = { orderCode: string | null; revision: number };
+
+export function queueOrderSelection(selection: QueueSelection | null, paidOrderCode: string, revision: number) {
+  return selection?.revision === revision
+    ? { orderCode: selection.orderCode, focus: Boolean(selection.orderCode) }
+    : { orderCode: paidOrderCode || null, focus: false };
+}
+
+export function counterQueueHandoff(queue: Pick<QueueJob, "job_code">[], pendingOrder: CounterOrder | null,
+  paidOrderCode: string, refreshing: boolean) {
+  const jobCode = pendingOrder?.jobCode || paidOrderCode;
+  if (!jobCode || queue.some((job) => job.job_code === jobCode)) return null;
+  if (pendingOrder) return { ...pendingOrder, state: "awaiting-payment" as const };
+  return { jobCode, state: refreshing ? "updating" as const : "left-queue" as const };
+}
+
 export function isActivePrintJob(job: QueueJob) {
-  if (job.print !== null && job.print.status !== "Waiting") return true;
+  if (job.dispatch?.cancellation === "requested") return true;
+  if (job.print !== null && !["Waiting", "Canceled"].includes(job.print.status)) return true;
   if (job.dispatch?.held || job.dispatch?.state === "failed" || job.dispatch?.state === "review") return false;
   return job.status === "printing"
     || job.dispatch?.state === "preparing" || job.dispatch?.state === "sending";
+}
+
+export function canCancelPrint(attempt: PrintAttempt, printer: PrinterView | null) {
+  if (attempt.cancellation === "requested" || attempt.cancellation === "canceled") return false;
+  if (attempt.state === "requested" || attempt.state === "preparing") return true;
+  if (attempt.cancellation === undefined || !printer?.canCancelPrint || printer.switchingTo) return false;
+  return attempt.state === "sending" || printer.jobs.some((job) => job.attemptId === attempt.attemptId
+    && job.status !== "Driver reports printed" && job.status !== "Canceled");
 }
 
 export function isWaitingPrintJob(job: QueueJob) {

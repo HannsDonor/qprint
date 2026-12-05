@@ -1,16 +1,16 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ChevronDown, Download, Printer, X } from "lucide-react";
+import { ChevronDown, Download, Monitor, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import ReprintPagesForm from "@/components/reprint-pages-form";
 import { formatPages, pageNumbers, printColorLabels, printColors, type PrintColorMode } from "@/lib/print-colors";
-import { isActivePrintJob, isWaitingPrintJob, type PrintQueueData, type QueueJob, type WindowsJob } from "@/lib/print-queue";
+import { canCancelPrint, counterQueueHandoff, isActivePrintJob, isWaitingPrintJob, queueOrderSelection, type CounterOrder, type PrintQueueData, type QueueJob, type QueueSelection, type WindowsJob } from "@/lib/print-queue";
 import ReaderSetup from "./reader-setup";
 
 const currency = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
-const dispatchLabels = { requested: "Waiting for printer", preparing: "Getting ready", sending: "Sending to printer", submitted: "Sent to printer", failed: "Could not print", review: "Check printed pages" };
+const dispatchLabels = { requested: "Waiting for printer", preparing: "Getting ready", sending: "Sending to printer", submitted: "Sent to printer", failed: "Could not print", review: "Check prints" };
 const printerFixes: Record<string, string> = {
   "Out of paper": "Load paper to continue printing.",
   "Paper jam": "Clear the paper jam, then resume on the printer.",
@@ -22,24 +22,27 @@ const printerFixes: Record<string, string> = {
 
 function printJobStatus(status: string) {
   if (status === "Spooling") return "Getting ready";
-  if (status === "Driver reports printed") return "Check printed pages";
+  if (status === "Driver reports printed") return "Check prints";
   return status;
 }
 
 function rowStatus(job: QueueJob) {
-  if (job.outputCheck) return "Check printed pages";
+  if (job.dispatch?.cancellation === "requested") return "Canceling…";
+  if (job.dispatch?.cancellation === "canceled") return "Print canceled";
+  if (job.dispatch?.cancellation === "unconfirmed") return "Check cancellation";
+  if (job.outputCheck) return "Check prints";
   if (job.dispatch?.held && !job.print) return "On hold";
   return job.print ? printJobStatus(job.print.status) : job.dispatch ? dispatchLabels[job.dispatch.state] : isActivePrintJob(job) ? "Printing" : "Waiting";
 }
 
-async function requestDispatch(jobId: number, command: "next" | "retry" | "cancel" | "hold", checkedOutput = false,
+async function requestDispatch(jobId: number, command: "next" | "retry" | "hold", checkedOutput = false,
   confirmedRun?: { paperRunIndex: number; loadedPaper: string }) {
   const response = await fetch("/api/owner/queue/dispatch", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jobId, command, checkedOutput, ...confirmedRun }) });
   if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? "Could not request printing.");
 }
 
-function QueueLine({ id, marker, title, description, status, print, current = false, next = false, selected = false, onSelect }: {
+function QueueLine({ id, marker, title, description, status, print, current = false, next = false, selected = false, fromScanner = false, onSelect, cancel, children }: {
   id?: string;
   marker: string;
   title: string;
@@ -49,19 +52,23 @@ function QueueLine({ id, marker, title, description, status, print, current = fa
   current?: boolean;
   next?: boolean;
   selected?: boolean;
+  fromScanner?: boolean;
   onSelect?: () => void;
+  cancel?: { orderCode: string; busy: boolean; onClick: () => void };
+  children?: ReactNode;
 }) {
   const printed = print?.pagesPrinted ?? null;
   const total = print?.totalPages ?? null;
   const pages = printed === null ? null : total === null ? `${printed} pages printed` : `${printed} of ${total} printed · ${Math.max(0, total - printed)} left`;
   const content = <>
     <span className="print-lane-position">{marker}</span>
-    <span className="print-lane-name"><strong title={title}>{title}</strong>{description && <small>{description}</small>}</span>
-    <span className="print-lane-status"><strong>{status}</strong>{pages && <small>{pages}</small>}</span>
+    <span className="print-lane-name"><strong id={id ? `${id}-title` : undefined} title={title}>{title}</strong>{description && <small>{description}</small>}</span>
+    <span className="print-lane-status">{status && <strong>{status}</strong>}{pages && <small>{pages}</small>}</span>
     {onSelect && <ChevronDown className="print-lane-chevron" size={18} aria-hidden="true" />}
   </>;
 
-  return <li id={id} className="print-lane-row" aria-current={current ? "true" : undefined} data-next={next || undefined} data-selected={selected || undefined}>
+  return <li id={id} className="print-lane-row" aria-current={current ? "true" : undefined} data-next={next || undefined}
+    data-selected={selected || undefined} data-from-scanner={fromScanner || undefined}>
     {current && total !== null && total > 0 && (
       <span className="print-lane-progress-fill" aria-hidden="true" style={{ width: `${Math.min(100, (printed ?? 0) / total * 100)}%` }} />
     )}
@@ -72,6 +79,9 @@ function QueueLine({ id, marker, title, description, status, print, current = fa
       aria-controls={selected ? "print-order-details" : undefined}
       onClick={onSelect}
     >{content}</button> : <div className="print-lane-summary">{content}</div>}
+    {cancel && <Button className="print-lane-cancel" type="button" variant="outline" disabled={cancel.busy}
+      aria-label={`Cancel print for ${cancel.orderCode}`} onClick={cancel.onClick}>Cancel print</Button>}
+    {children}
   </li>;
 }
 
@@ -83,14 +93,22 @@ function QueueOrderDetails({ job, counter, available, canPrint, onChange }: { jo
   const settings = job.settings;
   const colorLabel = settings && (printColorLabels[settings.color as PrintColorMode] ?? settings.color);
   const dispatch = job.dispatch;
+  const retry = !job.print && dispatch && ["failed", "review", "submitted"].includes(dispatch.state) ? dispatch : undefined;
   const retryRequiresCheck = dispatch?.state !== "failed" || Boolean(job.paperRun);
+  const canHold = dispatch?.state === "review" && dispatch.cancellation !== "requested" && dispatch.cancellation !== "canceled"
+    && dispatch.held === false && !job.print;
+  const canReprint = !job.paperRun && !job.print && job.files.some((file) => file.ranges.length > 0) && (job.manualLinked || retry);
+  const canLink = !job.paperRun && available.length > 0;
+  const hasPrintOptions = retry || canHold || canReprint || canLink || job.print || dispatch?.error;
+  const retryOnly = retry && !canHold && !canReprint && !canLink && !dispatch?.error;
+  const advanceRun = job.paperRun && job.paperRun.index + 1 < job.paperRun.total;
 
-  async function update(action: "link" | "ready" | "retry" | "cancel" | "hold") {
+  async function update(action: "link" | "ready" | "retry" | "hold") {
     if (busy) return;
     setBusy(true);
     setError("");
     try {
-      if (action === "retry" || action === "cancel" || action === "hold") {
+      if (action === "retry" || action === "hold") {
         const confirmedRun = action === "retry" && checkedOutput && job.paperRun && settings
           ? { paperRunIndex: job.paperRun.index, loadedPaper: settings.paper }
           : undefined;
@@ -114,100 +132,121 @@ function QueueOrderDetails({ job, counter, available, canPrint, onChange }: { jo
   }
 
   return <div className="print-lane-details">
-    {settings && <p>{settings.paper} · {colorLabel} · {settings.orientation} · {settings.copies} {settings.copies === 1 ? "copy" : "copies"}</p>}
-    {!counter && <p>Paid {currency.format(job.totalPrice)}</p>}
-    {job.files.length > 0 ? <ul className="print-lane-files">{job.files.map((file, index) => <li key={file.id}>
-      <a className="print-lane-download" href={`/api/owner/queue/file?id=${file.id}`} download><Download size={15} aria-hidden="true" />{counter ? `File ${index + 1}` : file.name}</a>
-      {file.ranges.length > 0 && <span>{settings?.color === "mixed"
-        ? printColors.flatMap((mode) => {
-          const ranges = file.ranges.filter((range) => range.color === mode);
-          return ranges.length ? [`${printColorLabels[mode]}: ${formatPages(pageNumbers(ranges))}`] : [];
-        }).join(" · ")
-        : `Pages ${formatPages(pageNumbers(file.ranges))}`}</span>}
-    </li>)}</ul> : <p>Print files are unavailable or have expired.</p>}
-
     {job.print && printerFixes[job.print.status] && <p role="status">{printerFixes[job.print.status]}</p>}
-    {dispatch?.state === "failed" && <p role="status">This order did not start printing. Check the printer and try again.</p>}
-    {job.outputCheck && <p role="status">{job.paperRun && job.paperRun.index + 1 < job.paperRun.total
-      ? `Check the ${settings?.paper} pages before moving to the next size.` : "Check the printed pages, then mark the order ready for pickup."}</p>}
-    {dispatch?.held && <p role="status">This order is on hold. The queue can continue with the next paid order.</p>}
-    {dispatch?.state === "review" && dispatch.held === false && !job.print && <Button type="button" variant="outline"
-      disabled={busy} onClick={() => void update("hold")}>Put on hold</Button>}
-    {job.dispatch && ["requested", "preparing"].includes(job.dispatch.state) && <Button type="button" variant="outline" disabled={busy} onClick={() => void update("cancel")}>Cancel print request</Button>}
-    {dispatch && ["failed", "review", "submitted"].includes(dispatch.state) && !job.print && <div className="print-retry">
-      {retryRequiresCheck && <label><input type="checkbox" checked={checkedOutput} onChange={(event) => setCheckedOutput(event.target.checked)} /> {job.paperRun
-        ? `I checked the output and loaded ${settings?.paper} paper for this run.`
-        : "I checked the printed pages and the printer queue. This order still needs to print."}</label>}
-      <Button type="button" variant="outline" disabled={busy || (retryRequiresCheck && !checkedOutput) || !canPrint} onClick={() => void update("retry")}>
-        {job.paperRun ? "Retry this paper run" : dispatch.reprintPages ? `Retry pages ${formatPages(dispatch.reprintPages)}` : "Print again"}
-      </Button>
-    </div>}
-    {!job.paperRun && !job.print && job.files.some((file) => file.ranges.length > 0)
-      && (job.manualLinked || (dispatch && ["failed", "review", "submitted"].includes(dispatch.state)))
-      && <ReprintPagesForm jobId={job.id} paper={settings?.paper} disabled={busy || !canPrint} onChange={onChange} />}
-    {(!job.paperRun || job.outputCheck) && <Button type="button" variant="outline" disabled={busy || (job.dispatch !== undefined && ["requested", "preparing", "sending"].includes(job.dispatch.state))} onClick={() => void update("ready")}>
-      {job.paperRun && job.paperRun.index + 1 < job.paperRun.total ? `Confirm ${settings?.paper} pages` : "Mark ready for pickup"}
+    {dispatch?.cancellation === "requested" && <p role="status">Waiting for Windows to confirm the cancellation.</p>}
+    {(dispatch?.cancellation === "canceled" || dispatch?.cancellation === "unconfirmed") && <p role="status">{dispatch.error}</p>}
+    {(!job.paperRun || job.outputCheck) && <Button className="print-lane-ready" type="button" variant={job.outputCheck ? "default" : "outline"} data-output-check={job.outputCheck || undefined}
+      disabled={busy || dispatch?.cancellation === "requested" || (dispatch !== undefined && ["requested", "preparing", "sending"].includes(dispatch.state))} onClick={() => void update("ready")}>
+      {advanceRun ? `Confirm ${settings?.paper} pages` : "Mark ready for pickup"}
     </Button>}
-    {(job.print || dispatch?.error || available.length > 0) && <details className="printer-reader-setup">
-      <summary>Printer details</summary>
-      {job.print && <p>Windows job #{job.print.spoolId}</p>}
-      {dispatch?.error && <p>{dispatch.error}</p>}
-      {!job.paperRun && available.length > 0 && <div className="print-lane-actions">
-        <label className="scanner-field">Already printing this order?
-          <select value={spoolKey} disabled={busy} onChange={(event) => setSpoolKey(event.target.value)}>
-            <option value="">Choose a print job</option>
-            {available.map((item) => <option key={item.key} value={item.key}>#{item.spoolId} {item.orderCode ?? ""} · {printJobStatus(item.status)}</option>)}
-          </select>
-        </label>
-        <Button type="button" variant="outline" disabled={busy || !available.some((item) => item.key === spoolKey)} onClick={() => void update("link")}>Link to this order</Button>
-      </div>}
-    </details>}
     {error && <p className="scanner-error" role="alert">{error}</p>}
+    <div className="print-lane-disclosures">
+      <details>
+        <summary>Files &amp; settings <ChevronDown size={16} aria-hidden="true" /></summary>
+        <div className="print-lane-disclosure-body">
+          {settings && <p>{settings.paper} · {colorLabel} · {settings.orientation} · {settings.copies} {settings.copies === 1 ? "copy" : "copies"}</p>}
+          {!counter && <p>Paid {currency.format(job.totalPrice)}</p>}
+          {job.files.length > 0 ? <ul className="print-lane-files">{job.files.map((file, index) => <li key={file.id}>
+            <a className="print-lane-download" href={`/api/owner/queue/file?id=${file.id}`} download><Download size={15} aria-hidden="true" />{counter ? `File ${index + 1}` : file.name}</a>
+            {file.ranges.length > 0 && <span>{settings?.color === "mixed"
+              ? printColors.flatMap((mode) => {
+                const ranges = file.ranges.filter((range) => range.color === mode);
+                return ranges.length ? [`${printColorLabels[mode]}: ${formatPages(pageNumbers(ranges))}`] : [];
+              }).join(" · ")
+              : `Pages ${formatPages(pageNumbers(file.ranges))}`}</span>}
+          </li>)}</ul> : <p>Print files are unavailable or have expired.</p>}
+        </div>
+      </details>
+      {hasPrintOptions && <details>
+        <summary>{retryOnly ? "Retry print" : "Print options"} <ChevronDown size={16} aria-hidden="true" /></summary>
+        <div className="print-lane-disclosure-body">
+          {job.print && <p>Windows job #{job.print.spoolId}</p>}
+          {dispatch?.error && dispatch.cancellation !== "canceled" && dispatch.cancellation !== "unconfirmed" && <p>{dispatch.error}</p>}
+          {retry && <div className="print-retry">
+            {retryRequiresCheck && <label><input type="checkbox" checked={checkedOutput} onChange={(event) => setCheckedOutput(event.target.checked)} /> {job.paperRun
+              ? `I checked the prints and loaded ${settings?.paper} paper.`
+              : "I checked the prints and Windows queue. This order still needs printing."}</label>}
+            <Button type="button" variant="outline" disabled={busy || (retryRequiresCheck && !checkedOutput) || !canPrint} onClick={() => void update("retry")}>
+              {job.paperRun ? "Retry run" : retry.reprintPages ? `Retry pages ${formatPages(retry.reprintPages)}` : "Print again"}
+            </Button>
+          </div>}
+          {canHold && <Button type="button" variant="outline" disabled={busy} onClick={() => void update("hold")}>Put on hold</Button>}
+          {canReprint && <ReprintPagesForm jobId={job.id} paper={settings?.paper} disabled={busy || !canPrint} onChange={onChange} />}
+          {canLink && <div className="print-lane-actions">
+            <label className="scanner-field">Link a Windows job
+              <select value={spoolKey} disabled={busy} onChange={(event) => setSpoolKey(event.target.value)}>
+                <option value="">Choose a print job</option>
+                {available.map((item) => <option key={item.key} value={item.key}>#{item.spoolId} {item.orderCode ?? ""} · {printJobStatus(item.status)}</option>)}
+              </select>
+            </label>
+            <Button type="button" variant="outline" disabled={busy || !available.some((item) => item.key === spoolKey)} onClick={() => void update("link")}>Link to this order</Button>
+          </div>}
+        </div>
+      </details>}
+    </div>
   </div>;
 }
 
-export default function QueueList({ initialQueue, refreshKey = 0, counter = false, pendingOrder }: {
+export default function QueueList({ initialQueue, refreshKey = 0, counter = false, pendingOrder = null, paidOrderCode = "" }: {
   initialQueue: PrintQueueData;
   refreshKey?: number;
   counter?: boolean;
-  pendingOrder?: { jobCode: string; total: string | null } | null;
+  pendingOrder?: CounterOrder | null;
+  paidOrderCode?: string;
 }) {
   const [data, setData] = useState(initialQueue);
+  const [syncedRefreshKey, setSyncedRefreshKey] = useState(0);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
   const [savingAuto, setSavingAuto] = useState(false);
   const [autoError, setAutoError] = useState("");
   const [printError, setPrintError] = useState("");
+  const [canceling, setCanceling] = useState(false);
+  const [cancelMessage, setCancelMessage] = useState("");
   const [sendingTest, setSendingTest] = useState(false);
   const [testError, setTestError] = useState("");
   const [savingPaper, setSavingPaper] = useState(false);
-  const [selectedCode, setSelectedCode] = useState<string | null>(null);
+  const [selection, setSelection] = useState<QueueSelection | null>(null);
   const list = useRef<HTMLOListElement>(null);
   const previousPositions = useRef(new Map<HTMLElement, number>());
   const previousNow = useRef<HTMLElement | null>(null);
   const details = useRef<HTMLElement>(null);
   const refreshSoon = () => setRevision((value) => value + 1);
-  const selectedJob = data.queue.find((job) => job.job_code === selectedCode);
-  const selectedJobId = selectedJob?.id;
+  const { orderCode: selectedCode, focus: focusSelection } = queueOrderSelection(selection, paidOrderCode, refreshKey);
+  const selectedJobId = data.queue.find((job) => job.job_code === selectedCode)?.id;
+  const handoff = counterQueueHandoff(data.queue, pendingOrder, paidOrderCode, syncedRefreshKey !== refreshKey);
+
+  function openOrder(code: string) {
+    setSelection({ orderCode: code, revision: refreshKey });
+  }
+
+  function closeOrder(code: string) {
+    setSelection({ orderCode: null, revision: refreshKey });
+    if (window.location.hash === `#print-order-${code}`) {
+      const url = new URL(window.location.href);
+      url.hash = "";
+      window.history.replaceState(window.history.state, "", url);
+    }
+  }
 
   useEffect(() => {
     const prefix = "#print-order-";
     function followOrderLink() {
       const hash = window.location.hash;
-      if (hash.startsWith(prefix)) setSelectedCode(hash.slice(prefix.length));
+      if (hash.startsWith(prefix)) setSelection({ orderCode: hash.slice(prefix.length), revision: refreshKey });
     }
-    const frame = window.requestAnimationFrame(followOrderLink);
+    const frame = !paidOrderCode ? window.requestAnimationFrame(followOrderLink) : undefined;
     window.addEventListener("hashchange", followOrderLink);
     return () => {
-      window.cancelAnimationFrame(frame);
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
       window.removeEventListener("hashchange", followOrderLink);
     };
-  }, []);
+  }, [paidOrderCode, refreshKey]);
 
   useEffect(() => {
-    if (selectedJobId !== undefined) details.current?.focus();
-  }, [selectedJobId]);
+    if (focusSelection && selectedJobId !== undefined) details.current?.focus();
+  }, [focusSelection, selectedJobId]);
 
   useLayoutEffect(() => {
     const queue = list.current;
@@ -260,6 +299,7 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
         if (!response.ok) throw new Error(body.error ?? "Could not refresh the queue.");
         if (controller.signal.aborted) return;
         setData(body as PrintQueueData);
+        setSyncedRefreshKey(refreshKey);
         setError("");
       } catch (failure) {
         if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : "Could not refresh the queue.");
@@ -267,7 +307,7 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
         refreshing = false;
       }
     }
-    if (refreshKey > 0 || revision > 0) void refresh();
+    void refresh();
     const timer = window.setInterval(() => void refresh(), 3_000);
     return () => {
       controller.abort();
@@ -282,7 +322,7 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
   const assigned = new Set(data.queue.map((job) => job.print?.key));
   const unlinked = data.printer?.jobs.filter((job) => !assigned.has(job.key)) ?? [];
   const printerLabel = data.printer?.switchingTo ? "Changing printer"
-    : data.printer?.status === "No issue reported" ? "Ready to print"
+    : data.printer?.status === "No issue reported" ? (counter ? "Printer ready" : "Ready to print")
     : data.printer?.status === "Status unavailable" ? "Check printer"
     : data.printer?.status ?? (data.monitor === "unpaired" ? "No printer connected" : "Printer unavailable");
 
@@ -302,7 +342,8 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
   const testState = data.printerTest?.state;
   const busyTest = testState === "requested" || testState === "preparing" || testState === "sending";
   const canPrint = Boolean(!error && data.automation && data.printer?.canPrint && !data.printer.switchingTo && data.printer.jobs.length === 0 && data.printer.status === "No issue reported"
-    && !data.queue.some((job) => job.dispatch && ["requested", "preparing", "sending"].includes(job.dispatch.state)) && !busyTest && !sendingTest);
+    && !data.queue.some((job) => job.dispatch && (job.dispatch.cancellation === "requested" || ["requested", "preparing", "sending"].includes(job.dispatch.state)))
+    && !busyTest && !sendingTest && !canceling);
   const mixedBlocked = next?.settings?.color === "mixed" && !data.printer?.mixedColor;
   const changePaper = data.activeBatch?.changePaper;
   const blockedOrder = data.autoPrint ? data.autoBlocker : null;
@@ -321,6 +362,28 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
     try { await requestDispatch(next.id, "next"); refreshSoon(); }
     catch (failure) { setPrintError(failure instanceof Error ? failure.message : "Could not request printing."); }
     finally { setStarting(false); }
+  }
+
+  async function cancelPrint(job: QueueJob) {
+    const attempt = job.dispatch;
+    if (!attempt || canceling) return;
+    setCanceling(true);
+    setPrintError("");
+    setCancelMessage("");
+    try {
+      const response = await fetch("/api/owner/queue/dispatch", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jobId: job.id, attemptId: attempt.attemptId, command: "cancel" }),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(body?.error ?? "Could not cancel the print.");
+      setCancelMessage(body?.cancellation === "canceled" ? `Print canceled for ${job.job_code}.` : `Cancellation requested for ${job.job_code}.`);
+    } catch (failure) {
+      setPrintError(failure instanceof Error ? failure.message : "Could not cancel the print.");
+    } finally {
+      setCanceling(false);
+      refreshSoon();
+    }
   }
 
   async function confirmPaper() {
@@ -384,16 +447,19 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
     <div className="print-lane-heading">
       <div>
         {counter && <h2>Printing queue</h2>}
-        <div className="print-lane-printer"><Printer size={17} aria-hidden="true" /><span>{data.printer?.name && <strong>{data.printer.name}</strong>}{printerLabel}</span></div>
+        <div className="print-lane-printer" title={counter ? data.printer?.name : undefined}>
+          <Printer size={17} aria-hidden="true" />
+          <span>{!counter && data.printer?.name && <strong>{data.printer.name}</strong>}{printerLabel}</span>
+        </div>
       </div>
-      <div className="print-next">
-        <span>{waiting.length} waiting</span>
+      {(!counter || next || starting) && <div className="print-next">
+        {(!counter || next) && <span>{waiting.length} waiting</span>}
         {(!data.autoPrint || blockedOrder) && <Button className="print-next-button" type="button" disabled={starting || !canPrint || !next || mixedBlocked || Boolean(changePaper)} onClick={() => void printNext()}><Printer size={17} aria-hidden="true" />{starting ? "Sending…" : "Print next"}</Button>}
-      </div>
+      </div>}
     </div>
     {blockedOrder && <div className="print-auto-controls">
       <p role="status">Automatic printing is paused. Check the printed pages for order {blockedOrder}.</p>
-      <Button type="button" variant="outline" onClick={() => setSelectedCode(blockedOrder)}>Open order</Button>
+      <Button type="button" variant="outline" onClick={() => openOrder(blockedOrder)}>Open order</Button>
     </div>}
     {changePaper && !blockedOrder && !setupNote && <div className="print-auto-controls">
       <p role="status">Load {changePaper} paper to continue.</p>
@@ -404,49 +470,60 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
     {setupNote && <p className="print-lane-note">{setupNote}</p>}
     {printNote && <p className="print-lane-note">{printNote}</p>}
     {printError && <p className="scanner-error" role="alert">{printError}</p>}
+    <span className="sr-only" role="status">{cancelMessage}</span>
     {error && <p className="inline-error" role="alert">{error} The list may be out of date.</p>}
-    <div className="print-lane-content" data-has-details={Boolean(selectedJob) || undefined}>
-      {rows.length > 0 || pendingOrder ? <ol ref={list} className="print-lane-list">
+    {handoff && <div className="print-lane-handoff" id={`print-order-${handoff.jobCode}`}>
+      <div>
+        <strong>{handoff.jobCode}</strong>
+        {handoff.state === "awaiting-payment" && <span>
+          {handoff.priority ? "Priority · " : ""}Awaiting payment{handoff.total !== null ? ` · ${currency.format(Number(handoff.total))}` : ""}
+        </span>}
+        {handoff.state === "updating" && <span role="status">Paid · Updating queue…</span>}
+        {handoff.state === "left-queue" && <span>This order has left the printing queue.</span>}
+      </div>
+    </div>}
+    {rows.length > 0 ? <ol ref={list} className="print-lane-list">
         {rows.map((job) => {
           const isCurrent = job === currentRow;
-          if ("spoolId" in job) return <QueueLine key={job.key} marker={isCurrent ? "Now" : "—"} title="Other print job" status={printJobStatus(job.status)} print={job} current={isCurrent} />;
+          if ("spoolId" in job) return <QueueLine key={job.key} marker={isCurrent ? "Now" : ""} title="Other print job" status={printJobStatus(job.status)} print={job} current={isCurrent} />;
           const document = counter ? null : job.document_name;
           const selected = selectedCode === job.job_code;
+          const rowId = `print-order-${job.job_code}`;
+          const confirmingRun = selected && job.outputCheck && job.paperRun && job.paperRun.index + 1 < job.paperRun.total;
           return <QueueLine
             key={job.id}
-            id={`print-order-${job.job_code}`}
-            marker={isCurrent ? "Now" : job.position?.toString() ?? "—"}
+            id={rowId}
+            marker={isCurrent ? "Now" : job.position?.toString() ?? ""}
             title={document || job.job_code}
-            description={job.paperRun && job.settings
-              ? [document ? job.job_code : null, job.settings.paper, `Run ${job.paperRun.index + 1} of ${job.paperRun.total}`].filter(Boolean).join(" · ")
-              : document ? job.job_code : undefined}
-            status={job === next ? "Up next" : rowStatus(job)}
+            description={[
+              document ? job.job_code : null,
+              job.priority ? "Priority" : null,
+              ...(job.paperRun && job.settings ? [job.settings.paper, `Run ${job.paperRun.index + 1} of ${job.paperRun.total}`] : []),
+            ].filter(Boolean).join(" · ") || undefined}
+            status={confirmingRun ? "" : job === next ? "Up next" : rowStatus(job)}
             print={job.print}
             current={isCurrent}
             next={job === next}
             selected={selected}
-            onSelect={() => setSelectedCode(selected ? null : job.job_code)}
-          />;
+            fromScanner={paidOrderCode === job.job_code}
+            onSelect={() => selected ? closeOrder(job.job_code) : openOrder(job.job_code)}
+            cancel={job.dispatch && canCancelPrint(job.dispatch, data.printer)
+              ? { orderCode: job.job_code, busy: canceling, onClick: () => void cancelPrint(job) } : undefined}
+          >
+            {selected && <section ref={details} tabIndex={-1} id="print-order-details" className="print-lane-selection" aria-labelledby={`${rowId}-title`}>
+              <QueueOrderDetails job={job} counter={counter} available={unlinked}
+                canPrint={canPrint && (job.settings?.color !== "mixed" || Boolean(data.printer?.mixedColor))} onChange={refreshSoon} />
+            </section>}
+          </QueueLine>;
         })}
-        {pendingOrder && <QueueLine marker="-" title={pendingOrder.jobCode}
-          description={pendingOrder.total === null ? "At the counter" : `At the counter · ${currency.format(Number(pendingOrder.total))}`} status="Awaiting payment" />}
-      </ol> : <p className="print-lane-empty">No jobs in the queue.</p>}
-      {selectedJob && <section key={selectedJob.id} ref={details} tabIndex={-1} id="print-order-details" className="print-lane-selection" aria-labelledby="print-order-details-title">
-        <div className="print-lane-selection-heading">
-          <h3 id="print-order-details-title">Order {selectedJob.job_code}</h3>
-          <Button type="button" variant="outline" onClick={() => {
-            setSelectedCode(null);
-            document.getElementById(`print-order-${selectedJob.job_code}`)?.querySelector("button")?.focus();
-          }}><X size={16} aria-hidden="true" /> Close</Button>
-        </div>
-        <QueueOrderDetails job={selectedJob} counter={counter} available={unlinked} canPrint={canPrint && (selectedJob.settings?.color !== "mixed" || Boolean(data.printer?.mixedColor))} onChange={refreshSoon} />
-      </section>}
-    </div>
-    <Link href="/owner/queue/display" className="print-lane-download counter-display-link" target="_blank" rel="noopener noreferrer">Open counter display</Link>
+    </ol> : <p className="print-lane-empty">No paid jobs in the queue.</p>}
+    <Link href="/owner/queue/display" className="counter-display-link" target="_blank" rel="noopener noreferrer">
+      <Monitor size={16} aria-hidden="true" /> Counter display
+    </Link>
     {!counter && <ReaderSetup monitor={data.monitor} printer={data.printer} selectable={data.printerSelection} onChange={refreshSoon}>
-      {(data.autoPrint !== undefined || (data.printerTest !== undefined && data.printer?.canTestPrint)) && <div className="print-auto-controls">
+      {(data.autoPrint !== undefined || (data.printerTest !== undefined && data.printer?.canTestPrint)) && <div className="printer-settings-grid">
         {data.autoPrint !== undefined && <Button type="button" variant="outline" role="switch" aria-checked={data.autoPrint} disabled={savingAuto || Boolean(error)} onClick={() => void changeAutoPrint()}>
-          Print paid orders automatically
+          Auto-print paid orders
           <span className="print-auto-value" aria-hidden="true">{data.autoPrint ? "On" : "Off"}</span>
         </Button>}
         {data.printerTest !== undefined && data.printer?.canTestPrint && <Button type="button" variant="outline" disabled={!canPrint} onClick={() => void sendTestPage()}>

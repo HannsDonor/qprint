@@ -63,8 +63,8 @@ export default function Home() {
             <span>qprint<span>.</span></span>
           </Link>
           <nav className="home-account-links" aria-label="Main navigation">
-            <a href="#find-a-shop" className="home-find-link">Find shops</a>
-            <Link href="/register/shop" className="home-register">Register shop</Link>
+            <a href="#find-a-shop" className="home-button home-find-link">Find shops</a>
+            <Link href="/register/shop" className="home-button">Register shop</Link>
             <Link href="/login" className="home-button home-button-secondary">Shop sign in</Link>
           </nav>
         </div>
@@ -87,7 +87,7 @@ export default function Home() {
           <Suspense fallback={<p className="home-shop-message" role="status">Loading print shops…</p>}>
             <AvailableShops />
           </Suspense>
-          <Link href="/order" className="home-button home-upload-fallback">Continue without choosing a shop <HomeUploadStatus /></Link>
+          <Link href="/order" className="home-button home-upload-fallback">Upload without choosing a shop <HomeUploadStatus /></Link>
         </section>
       </main>
     </div>

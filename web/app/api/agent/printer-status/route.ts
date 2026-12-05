@@ -43,18 +43,31 @@ export async function POST(request: Request) {
         if (!["ER_NO_SUCH_TABLE", "ER_BAD_FIELD_ERROR"].includes((failure as { code?: string }).code ?? "")) throw failure;
       }
     }
+    let printerName: string | null | undefined;
     if (report.installed) {
       try {
         const [[monitor]] = await db.query<(RowDataPacket & { selected_printer_name: string | null })[]>(
           "SELECT selected_printer_name FROM shop_printer_monitors WHERE token_hash = ?", [hash],
         );
-        if (monitor?.selected_printer_name) {
-          return NextResponse.json({ printerName: monitor.selected_printer_name }, { headers: { "Cache-Control": "no-store" } });
-        }
+        printerName = monitor?.selected_printer_name;
       } catch (failure) {
         if ((failure as { code?: string }).code !== "ER_BAD_FIELD_ERROR") throw failure;
       }
     }
+    let cancelPrint: { attemptId: string; jobCode: string } | undefined;
+    if (report.canCancelPrint && (!printerName || report.name === printerName)) {
+      try {
+        const [[pending]] = await db.query<(RowDataPacket & { attemptId: string; jobCode: string })[]>(`SELECT d.attempt_id AS attemptId, j.job_code AS jobCode
+          FROM shop_print_dispatches d JOIN print_jobs j ON j.id = d.job_id
+          JOIN shop_printer_monitors m ON m.shop_id = d.shop_id
+          WHERE m.token_hash = ? AND d.cancellation = 'requested' AND j.status IN ('queued','printing')
+          ORDER BY d.updated_ms, d.job_id LIMIT 1`, [hash]);
+        cancelPrint = pending;
+      } catch (failure) {
+        if (!["ER_NO_SUCH_TABLE", "ER_BAD_FIELD_ERROR"].includes((failure as { code?: string }).code ?? "")) throw failure;
+      }
+    }
+    if (printerName || cancelPrint) return NextResponse.json({ printerName, cancelPrint }, { headers: { "Cache-Control": "no-store" } });
     return new Response(null, { status: 204 });
   } catch (error) {
     console.error("Could not save printer report", error);

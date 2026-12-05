@@ -36,8 +36,8 @@ export default function EditOrder({ jobCode, qrToken }: { jobCode: string; qrTok
     if (!editor || busy) return;
     const fields = new FormData(event.currentTarget);
     void send("save", {
-      revision: editor.revision, paper: fields.get("paper") ?? editor.settings.paper_size, orientation: fields.get("orientation"),
-      color: fields.get("color"), copies: Number(fields.get("copies")),
+      revision: editor.revision, paper: fields.get("paper") ?? editor.settings.paper_size, orientation: fields.get("orientation") ?? editor.settings.orientation,
+      color: fields.get("color"), copies: Number(fields.get("copies") ?? editor.settings.copies),
       ...(editor.settings.paper_sizes ? {} : { files: fields.getAll("pages") }),
     });
   }
@@ -48,14 +48,14 @@ export default function EditOrder({ jobCode, qrToken }: { jobCode: string; qrTok
         {editor.settings.paper_sizes ? <p>Paper: {editor.settings.paper_sizes.join(" / ")}</p> : <label>Paper<select name="paper" defaultValue={editor.settings.paper_size} disabled={busy}>
           {printPaperSizes.map((paper) => <option key={paper}>{paper}</option>)}
         </select></label>}
-        <label>Orientation<select name="orientation" defaultValue={editor.settings.orientation} disabled={busy}>
+        {editor.settings.per_file_settings ? <p>Layout and copies use the settings saved for each file.</p> : <label>Orientation<select name="orientation" defaultValue={editor.settings.orientation} disabled={busy}>
           <option value="portrait">Portrait</option><option value="landscape">Landscape</option>
-        </select></label>
+        </select></label>}
         <label>Color<select name="color" defaultValue={editor.settings.color_mode === "mixed" ? "keep" : editor.settings.color_mode} disabled={busy}>
           {editor.settings.color_mode === "mixed" && <option value="keep">Keep existing page colors</option>}
           {printColors.map((color) => <option key={color} value={color}>{printColorLabels[color]}</option>)}
         </select></label>
-        <label>Copies<input name="copies" type="number" min={1} max={999} required defaultValue={editor.settings.copies} disabled={busy} /></label>
+        {!editor.settings.per_file_settings && <label>Copies<input name="copies" type="number" min={1} max={999} required defaultValue={editor.settings.copies} disabled={busy} /></label>}
       </div>
       {!editor.settings.paper_sizes && <><p>Enter page numbers or ranges, for example 1–3, 5.</p>
       {editor.files.map((file) => <label key={file.id}>Pages to print from {file.name} ({file.pages})

@@ -14,6 +14,7 @@ export type OrderResult = {
   jobCode: string;
   qrToken: string;
   expiresAt: string;
+  priority?: boolean;
 };
 
 export default function OrderConfirmation({ order, files }: { order: OrderResult; files: File[] }) {
@@ -45,8 +46,9 @@ export default function OrderConfirmation({ order, files }: { order: OrderResult
           size={184} level="H" marginSize={4} fgColor="#1c4934" bgColor="#ffffff" />
       </div>}
       <strong className="qr-reference">{jobCode}</strong>
-      {expired ? <p className="qr-reference-hint" role="status">This QR expired. Start a new order to print.</p> : <>
-        <p className="qr-reference-hint">Show this QR at the counter to pay.</p>
+      {order.priority && <strong className="order-priority-label">Priority printing</strong>}
+      {expired ? <p className="qr-reference-hint" role="status">The payment window ended. Track this order to check its status.</p> : <>
+        <p className="qr-reference-hint">{order.priority ? "Show this QR at a shop that offers priority printing." : "Show this QR at the counter to pay."}</p>
         <div className={`document-countdown ${secondsLeft < 300 ? "urgent" : ""}`}>
           <span>QR expires in</span><strong>{formatExpiryCountdown(secondsLeft)}</strong>
         </div>
