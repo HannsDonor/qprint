@@ -12,7 +12,7 @@ const ownerNav = [
   { key: "queue", href: "/owner/queue", label: "Printing queue", shortLabel: "Queue", icon: ListOrdered },
 ] as const;
 
-export default function OwnerShell({ children, ownerName, shopName, shopActive, active }: { children: ReactNode; ownerName: string; shopName: string; shopActive: boolean; active: "dashboard" | "services" | "orders" | "scanner" | "queue" }) {
+export default function OwnerShell({ children, ownerName, shopName, shopActive, active }: { children: ReactNode; ownerName: string; shopName: string; shopActive: boolean; active?: "dashboard" | "services" | "orders" | "scanner" | "queue" }) {
   return (
     <main className="owner-app">
       <aside className="owner-sidebar">

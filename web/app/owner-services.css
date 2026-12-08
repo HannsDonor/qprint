@@ -721,6 +721,7 @@ button.print-lane-summary:active { background: rgb(25 98 63 / 12%); }
 .owner-app .owner-nav > a:not(.active):hover { background: var(--qp-surface); color: var(--green-dark); }
 .owner-app .owner-nav > a.active { font-weight: 650; }
 .owner-app .owner-page-heading { margin-bottom: 22px; }
+.owner-heading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .owner-app .owner-page-heading p { max-width: 66ch; font-size: 16px; }
 .owner-app .owner-metric-card,
 .owner-app .revenue-card,

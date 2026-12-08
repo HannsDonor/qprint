@@ -7,6 +7,8 @@ import { currentPrinterMonitor, type PrinterMonitorRow } from "@/lib/printer-mon
 import type { PrinterCapabilities } from "@/lib/print-queue";
 import { readShopHours, readShopPrioritySettings } from "@/lib/shop-print-settings";
 import { shopAvailability } from "@/lib/shop-hours";
+import { printColors } from "@/lib/print-colors";
+import type { ShopPrintRate } from "@/lib/shop-storefront";
 
 type PrintPrice = {
   serviceId: number;
@@ -38,7 +40,7 @@ export type PrintShop = {
   }[];
 };
 
-export async function listPrintShops(includeLive = false): Promise<PrintShop[]> {
+async function printCatalog(shopId?: number) {
   const [rows] = await db.query<(RowDataPacket & {
     shop_id: number; shop_name: string; description: string | null; address: string; contact_number: string | null; is_active: number;
     service_id: number; service_name: string; price_id: number; color_mode: PrintPrice["colorMode"]; paper_size: string | null; price: string;
@@ -47,11 +49,28 @@ export async function listPrintShops(includeLive = false): Promise<PrintShop[]> 
     FROM shops s
     JOIN shop_services ss ON ss.shop_id = s.id
     JOIN shop_service_prices sp ON sp.service_id = ss.id
-    WHERE ss.is_available = 1 AND ss.is_archived = 0
+    WHERE ${shopId === undefined ? "" : "s.id = ? AND "}ss.is_available = 1 AND ss.is_archived = 0
       AND ss.category = 'printing' AND ss.service_name = 'Document Printing' AND ss.pricing_type = 'per_page'
       AND sp.color_mode IN ('black_white', 'colored') AND sp.is_available = 1 AND sp.price > 0 AND COALESCE(sp.duplex, 0) = 0
-    ORDER BY s.shop_name, s.id, sp.id`);
+    ORDER BY s.shop_name, s.id, sp.id`, shopId === undefined ? [] : [shopId]);
+  return rows;
+}
 
+export function summarizePrintRates(prices: Pick<PrintPrice, "colorMode" | "price">[]): ShopPrintRate[] {
+  return printColors.flatMap((mode) => {
+    const amounts = prices.filter(({ colorMode }) => colorMode === mode).map(({ price }) => price);
+    if (!amounts.length) return [];
+    const price = Math.min(...amounts);
+    return [{ mode, price, varies: amounts.some((amount) => amount !== price) }];
+  });
+}
+
+export async function readShopPrintRates(shopId: number) {
+  return summarizePrintRates((await printCatalog(shopId)).map((row) => ({ colorMode: row.color_mode, price: Number(row.price) })));
+}
+
+export async function listPrintShops(includeLive = false): Promise<PrintShop[]> {
+  const rows = await printCatalog();
   const shopIds = [...new Set(rows.map((row) => row.shop_id))];
   const [schedules, prioritySettings] = await Promise.all([readShopHours(db, shopIds), readShopPrioritySettings(db, shopIds)]);
   const shops = new Map<number, PrintShop>();

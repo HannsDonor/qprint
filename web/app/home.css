@@ -204,9 +204,9 @@
   font-size: 14px;
 }
 
-.home-shop-select {
+.home-shop-actions { grid-column: 3; display: flex; flex-wrap: wrap; gap: 6px; }
+.home-shop-select, .home-shop-view {
   display: flex;
-  grid-column: 3;
   min-height: 44px;
   align-items: center;
   justify-content: center;
@@ -220,6 +220,8 @@
   cursor: pointer;
 }
 
+.home-shop-view { border: 1px solid var(--line); background: var(--paper); color: var(--green-dark); }
+.home-shop-view:hover { background: var(--mint); }
 .home-shop-select:hover { background: var(--green-dark); }
 .home-shop-select svg { flex: none; }
 .home-shop-message { margin: 0; color: var(--qp-muted); }
@@ -241,7 +243,8 @@
     border-inline-start: 0;
     border-top: 1px solid var(--line);
   }
-  .home-shop-select { grid-column: auto; }
+  .home-shop-actions { grid-column: auto; }
+  .home-shop-actions > a { flex: 1 1 auto; }
 }
 
 @media (max-width: 620px) {

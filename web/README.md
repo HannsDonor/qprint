@@ -95,6 +95,8 @@ During order review, **Preview on paper** fits the selected pages onto the chose
 
 Run [Apply-QPrintQueueMigration.cmd](scripts/Apply-QPrintQueueMigration.cmd) to apply [migration 012](migrations/012_order_edits_and_shop_settings.sql). Customers can use **Edit order** on their tracking page before payment and keep the same QR. After an edit, refresh any open counter quote before accepting payment. Staff confirm the amount received in cash before the order can print.
 
+Apply [migration 016](migrations/016_shop_storefronts.sql) to enable storefront publishing. The local migration launcher includes it. Owners open **Customize storefront** from the dashboard or **Services & pricing**, preview an accent, layout, images, and shop copy, then select **Publish changes**. The **View live** link opens the public storefront. Customers can also reach it from **View shop** on the home page. Rates and hours come from the shop’s existing settings.
+
 Owners set **Shop hours** and **Print presets** in **Services & pricing**. A preset saves paper size, orientation, and color for a PDF print job. Staff choose and apply it before payment. **Orders paused** overrides the schedule for new payments. The paid orders can still print and be collected.
 
 Use **Reprint pages** after checking a paid order's printout. Count pages across the selected pages of all files in one copy. QPrint sends one copy of those pages and keeps the original payment and file deadlines.

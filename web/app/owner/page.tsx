@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, ClipboardList, Clock3, PackageCheck, Printer } from "lucide-react";
+import { ArrowRight, ClipboardList, Clock3, PackageCheck, Paintbrush, Printer } from "lucide-react";
 import { Suspense } from "react";
 import OwnerShell from "@/components/owner-shell";
 import { getOwnerContext, getOwnerDashboardData, getOwnerDashboardSetup, type OwnerContext } from "@/lib/owner-data";
@@ -25,9 +25,10 @@ async function DashboardContent() {
             <h1>Shop dashboard</h1>
             <p>Orders and payments for {owner.shopName}.</p>
           </div>
-          <Link href="/owner/orders" className="owner-secondary-link">
-            View print orders <ArrowRight size={17} aria-hidden="true" />
-          </Link>
+          <div className="owner-heading-actions">
+            <Link href="/owner/storefront" className="owner-secondary-link"><Paintbrush size={17} aria-hidden="true" /> Customize storefront</Link>
+            <Link href="/owner/orders" className="owner-secondary-link">View print orders <ArrowRight size={17} aria-hidden="true" /></Link>
+          </div>
         </header>
         <Suspense fallback={null}><DashboardNextStep owner={owner} /></Suspense>
         <Suspense fallback={<p className="owner-dashboard-loading" role="status">Loading order counts and revenue.</p>}>

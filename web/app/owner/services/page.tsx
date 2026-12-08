@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import Link from "next/link";
 import OwnerShell from "@/components/owner-shell";
 import { getOwnerContext, getOwnerServices } from "@/lib/owner-data";
 import { paymongoMerchant } from "@/lib/paymongo";
@@ -24,7 +25,9 @@ async function ServicesContent() {
 
   return <OwnerShell ownerName={owner.fullName} shopName={owner.shopName} shopActive={owner.shopActive} active="services">
     <div className="owner-page-content">
-      <header className="owner-page-heading"><h1>Services &amp; pricing</h1></header>
+      <header className="owner-page-heading"><h1>Services &amp; pricing</h1>
+        <Link href="/owner/storefront" className="owner-secondary-link">Customize storefront</Link>
+      </header>
       <div className="owner-settings-grid">
         <section className="owner-settings-panel" aria-labelledby="print-rates-title">
           <h2 id="print-rates-title">Printing prices</h2>

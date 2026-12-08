@@ -4,8 +4,7 @@ import { Suspense } from "react";
 import { QrCode, SlidersHorizontal, Upload } from "lucide-react";
 import type { RowDataPacket } from "mysql2";
 import { db } from "@/lib/db";
-import { printColors } from "@/lib/print-colors";
-import { listPrintShops } from "@/lib/print-shops";
+import { listPrintShops, summarizePrintRates } from "@/lib/print-shops";
 import HomeShopSearch from "./home-shop-search";
 import HomeUploadStatus from "./home-upload-status";
 import "./home.css";
@@ -37,13 +36,7 @@ async function AvailableShops() {
     <p role="status">Print shops are temporarily unavailable.</p>
   </div>;
   return <HomeShopSearch exampleNames={await searchExamples(shops)} shops={shops.map(({ id, name, address, prices, availability }) => ({
-    id, name, address, availability,
-    rates: printColors.flatMap((mode) => {
-      const amounts = prices.filter(({ colorMode }) => colorMode === mode).map(({ price }) => price);
-      if (!amounts.length) return [];
-      const price = Math.min(...amounts);
-      return [{ mode, price, varies: amounts.some((amount) => amount !== price) }];
-    }),
+    id, name, address, availability, rates: summarizePrintRates(prices),
   }))} />;
 }
 

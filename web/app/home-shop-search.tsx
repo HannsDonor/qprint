@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { MapPin, Printer, Search } from "lucide-react";
 import { printColorLabels, type PrintColor } from "@/lib/print-colors";
 import { nextOpeningMessage } from "@/lib/shop-hours";
+import { storefrontPath } from "@/lib/shop-storefront";
 import HomeUploadStatus from "./home-upload-status";
 
 type ShopSummary = {
@@ -58,9 +59,12 @@ export default function HomeShopSearch({ shops, exampleNames }: { shops: ShopSum
               <dd>{varies && "From "}<strong>{currency.format(price)}</strong><span> / page</span></dd>
             </div>)}
           </dl>}
-          <Link className="home-shop-select" href={`/order?shop=${shop.id}`} aria-label={`Select shop: ${shop.name}`}>
-            Select shop <HomeUploadStatus />
-          </Link>
+          <div className="home-shop-actions">
+            <Link className="home-shop-view" href={storefrontPath(shop.id)} aria-label={`View shop: ${shop.name}`} prefetch={false}>View shop</Link>
+            <Link className="home-shop-select" href={`/order?shop=${shop.id}`} aria-label={`Select shop: ${shop.name}`}>
+              Select shop <HomeUploadStatus />
+            </Link>
+          </div>
         </li>)}
       </ul> : <p className="home-shop-message" role="status">{shops.length ? "No shops match your search." : "No print shops are listed yet."}</p>}
     </div>
