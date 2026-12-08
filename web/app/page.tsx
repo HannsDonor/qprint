@@ -81,6 +81,7 @@ export default function Home() {
             <AvailableShops />
           </Suspense>
           <Link href="/order" className="home-button home-upload-fallback">Upload without choosing a shop <HomeUploadStatus /></Link>
+          {process.env.NEXT_PUBLIC_GOOGLE_DRIVE_CLIENT_ID?.trim() && <Link href="/order#saved-orders" className="home-button">Saved orders</Link>}
         </section>
       </main>
     </div>

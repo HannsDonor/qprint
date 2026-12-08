@@ -101,14 +101,16 @@ Owners set **Shop hours** and **Print presets** in **Services & pricing**. A pre
 
 Use **Reprint pages** after checking a paid order's printout. Count pages across the selected pages of all files in one copy. QPrint sends one copy of those pages and keeps the original payment and file deadlines.
 
-## Optional Google Drive copies
+## Optional Google sign-in and saved orders
 
-After placing an order, customers can save the original files to their own Google Drive. QPrint uses Google's `drive.file` permission and sends the files directly from the browser to Drive. It stores neither the Google token nor the Drive file IDs on the server. The print job still uses QPrint's temporary print files. Customers can skip Drive and order as guests.
+Open **Saved orders** on the home or order page and choose **Sign in with Google**. While connected, QPrint backs up submitted orders, original documents, selected pages, and print settings directly to the account’s private Drive app folder (`drive.appdata`). Wait for **Order backed up to Google Drive** before closing the tab. On another browser or device, sign in to the same Google account, open a saved order, and choose **Restore as new draft**. The draft goes through the usual review and gets a new QR code after submission. **Track original order** uses the original order’s tracking link and its usual expiry rules.
+
+Google access stays connected while the order page is open and can expire. Choose **Sign out** to clear the connection from QPrint. QPrint keeps access tokens in browser memory, and the order backup feature does not add a customer database account. Customers can still print as guests. The separate **Save a copy to Google Drive** button after checkout uses `drive.file` to put original files in visible **My Drive**. Those standalone copies, including previously saved copies, have no order record or settings attached.
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), enable the **Google Drive API** and configure the OAuth consent screen. If the app is **External** and in **Testing**, add the Google accounts you plan to test with as test users.
 2. Create a **Web application** OAuth client. Add the exact QPrint origin to **Authorized JavaScript origins**, including the port for local development. For example, register `http://127.0.0.1:3000` if that's the address you open, and `http://localhost` and `http://localhost:3000` if you also use `localhost`. Register the HTTPS origin for a deployed site. This flow needs no redirect URI, API key, or client secret.
 3. Set `NEXT_PUBLIC_GOOGLE_DRIVE_CLIENT_ID` to the client ID ending in `.apps.googleusercontent.com` in `.env.local`. Restart the dev server, or rebuild for deployment. Leaving the value blank hides the Drive option.
-4. Place a test order using a sample file, click **Save a copy to Google Drive**, then **Choose Google account and save**. Check that the original file appears in **My Drive** under the selected account. Keep the confirmation page open while the upload finishes.
+4. Sign in from **Saved orders**, place a sample order, and wait for the backup confirmation. Then open QPrint in a private window or on another device, sign in to the same account, and restore the order. Check the file, page ranges, and print settings in the new draft before submitting it.
 
 ## Project files
 

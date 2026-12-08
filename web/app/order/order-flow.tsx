@@ -8,8 +8,10 @@ import { formatPages, pageNumbers, printColorLabels, printColors, type PrintColo
 import { paperSize } from "@/lib/print-batch";
 import { countPrintSheets, planPaperRuns } from "@/lib/paper-runs";
 import { estimateShopPrintTotal, printerSupportsEstimate } from "@/lib/print-estimate";
+import type { BackupFileChoices, BackupFileSettings, DriveBackupInput, RestoredDriveOrder } from "@/lib/google-drive";
 import type { PrintShop } from "@/lib/print-shops";
 import type { OrderResult } from "./order-confirmation";
+import GoogleOrderBackup from "./google-order-backup";
 import OrderSelect from "./order-select";
 import PagesDialog, { type PageSelection } from "./pages-dialog";
 import { acceptedUploadTypes, preparePrintUpload, uploadExtension } from "./prepare-upload";
@@ -21,10 +23,11 @@ const PrintPreview = dynamic(() => import("./print-preview"));
 const OrderConfirmation = dynamic(() => import("./order-confirmation"), {
   loading: () => <p className="shop-list-message" role="status">Loading your QR code…</p>,
 });
+const driveClientId = process.env.NEXT_PUBLIC_GOOGLE_DRIVE_CLIENT_ID?.trim();
 
 type DocumentItem = { id: string; source: File; file: File; pageCount: number; pageLayouts: PrintPageLayout[] } & PageSelection;
 type UploadEntry = { id: string; source: File } & (
-  { status: "pending"; extension: string } | { status: "ready"; item: DocumentItem } | { status: "failed"; error: string }
+  { status: "pending"; extension: string; savedSettings?: BackupFileSettings } | { status: "ready"; item: DocumentItem } | { status: "failed"; error: string }
 );
 type PageOverrides = Record<string, Record<number, PrintColor>>;
 const printModes = ["automatic", ...printColors] as const;
@@ -37,7 +40,7 @@ const layoutOptions = [{ value: "portrait", label: "Portrait" }, { value: "lands
 const automaticLayoutOptions = [{ value: "", label: "Automatic" }, ...layoutOptions] as const;
 const inheritOption = { value: "inherit", label: "Use batch setting" } as const;
 type PrintMode = typeof printModes[number];
-type FilePrintChoices = { paper?: string; layout?: PrintOrientation | ""; copies?: number; mode?: PrintMode };
+type FilePrintChoices = BackupFileChoices;
 const modeOptions = printModes.map((value) => ({ value, label: value === "automatic" ? "Automatic" : printColorLabels[value] }));
 
 function selectedPages(ranges: PageSelection["pageRanges"]) {
@@ -46,6 +49,7 @@ function selectedPages(ranges: PageSelection["pageRanges"]) {
 
 function describePages(document: DocumentItem) {
   const count = selectedPages(document.pageRanges);
+  if (!count) return "Choose pages";
   if (count === document.pageCount) return count === 1 ? "Page 1" : `All ${count} pages`;
   const ranges = document.pageRanges.map(({ start, end }) => start === end ? String(start) : `${start}–${end}`);
   return `${count === 1 ? "Page" : "Pages"} ${ranges.join(", ")}`;
@@ -78,6 +82,7 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
   const [priority, setPriority] = useState(false);
   const [shops, setShops] = useState<PrintShop[] | null>();
   const [orderResult, setOrderResult] = useState<OrderResult | null>(null);
+  const [backupOrder, setBackupOrder] = useState<DriveBackupInput | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -170,14 +175,16 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
     setUploads(next);
   }
 
-  function addFiles(incoming: ArrayLike<File> | null) {
+  function addFiles(incoming: ArrayLike<File> | null, saved?: BackupFileSettings[]) {
     const signal = fileReadLifetime.current?.signal;
     if (!incoming?.length || !signal || signal.aborted) return;
     setError("");
     setUploadLimit("");
     let queued = uploadsRef.current.filter(({ status }) => status !== "failed").length;
     const additions: UploadEntry[] = [];
-    for (const source of Array.from(incoming)) {
+    const restoreChoices: Record<string, FilePrintChoices> = {};
+    const restoreColors: PageOverrides = {};
+    for (const [index, source] of Array.from(incoming).entries()) {
       if (queued >= maxOrderFiles || additions.length >= maxOrderFiles) {
         const skipped = incoming.length - additions.length;
         const limit = queued >= maxOrderFiles ? `A print job can include up to ${maxOrderFiles} files.` : `Add up to ${maxOrderFiles} files at a time.`;
@@ -191,12 +198,33 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
       } else if (source.size < 1 || source.size > maxPdfFileMB * bytesPerMB) {
         additions.push({ id, source, status: "failed", error: `File must be between 1 byte and ${maxPdfFileMB} MB.` });
       } else {
-        additions.push({ id, source, status: "pending", extension });
+        const settings = saved?.[index];
+        if (settings) {
+          restoreChoices[id] = { ...settings.choices, paper: settings.choices.paper === "" || printPaperSizes.includes(settings.choices.paper ?? "")
+            ? settings.choices.paper : undefined };
+          restoreColors[id] = settings.colors;
+        }
+        additions.push({ id, source, status: "pending", extension, savedSettings: settings });
         queued += 1;
       }
     }
+    if (saved) {
+      setFileChoices((previous) => ({ ...previous, ...restoreChoices }));
+      setPageOverrides((previous) => ({ ...previous, ...restoreColors }));
+    }
     updateUploads((current) => [...current, ...additions]);
     void prepareQueuedFiles(signal);
+  }
+
+  function restoreOrder(draft: RestoredDriveOrder) {
+    if (uploadsRef.current.length || submittingOrder.current) throw new Error("Start an empty order before restoring saved files.");
+    const { paper, orientation, copies, mode } = draft.settings;
+    setPaperChoice(paper && printPaperSizes.includes(paper) ? paper : null);
+    setOrientationChoice(orientation);
+    setCopies(copies);
+    setPrintMode(mode);
+    addFiles(draft.files.map(({ source }) => source), draft.files.map(({ settings }) => settings));
+    stepHeading.current?.focus();
   }
 
   async function prepareQueuedFiles(signal: AbortSignal) {
@@ -207,7 +235,7 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
       while (!signal.aborted) {
         const queued = uploadsRef.current.find(({ status }) => status === "pending");
         if (queued?.status !== "pending") break;
-        const { id, source, extension } = queued;
+        const { id, source, extension, savedSettings } = queued;
         let result: UploadEntry;
         try {
           const ready = uploadsRef.current.flatMap((entry) => entry.status === "ready" ? [entry.item] : []);
@@ -229,7 +257,11 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
           const pageLayouts = await readPrintPageLayouts(parsed);
           if (signal.aborted) return;
           if (extension !== ".pdf" && extension !== ".docx") pageLayouts.forEach((layout) => { layout.paper = null; });
-          result = { id, source, status: "ready", item: { id, source, file, pageCount, pageRanges: [{ start: 1, end: pageCount }], rangeInputs: null, pageLayouts } };
+          const savedRanges = savedSettings?.pageRanges;
+          const rangeInputs = savedRanges && (savedRanges.length !== 1 || savedRanges[0].start !== 1 || savedRanges[0].end !== pageCount)
+            ? savedRanges.map(({ start, end }, index) => ({ id: index + 1, from: String(start), to: String(end) })) : null;
+          const pageRanges = savedRanges ? (savedRanges.every(({ end }) => end <= pageCount) ? savedRanges : []) : [{ start: 1, end: pageCount }];
+          result = { id, source, status: "ready", item: { id, source, file, pageCount, pageRanges, rangeInputs, pageLayouts } };
         } catch (failure) {
           if (signal.aborted) return;
           result = { id, source, status: "failed", error: failure instanceof Error ? failure.message : "This file could not be prepared." };
@@ -271,6 +303,13 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
       if (!body) throw new Error("QPrint couldn’t confirm your order. Check that the site is available before trying again.");
       if (!response.ok) throw new Error(body.error ?? "Could not create the order.");
       const created = body as OrderResult;
+      if (driveClientId) setBackupOrder({
+        jobCode: created.jobCode, qrToken: created.qrToken, expiresAt: created.expiresAt,
+        settings: { paper: paperChoice, orientation: orientationChoice, copies, mode: printMode },
+        files: files.map(({ id, source, pageCount, pageRanges }) => ({ source, settings: {
+          pageCount, pageRanges, choices: fileChoices[id] ?? {}, colors: pageOverrides[id] ?? {},
+        } })),
+      });
       moveFocus.current = true;
       setOrderResult(created);
       setError("");
@@ -318,6 +357,7 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
     setOrientationChoice(null);
     setPriority(false);
     setOrderResult(null);
+    setBackupOrder(null);
     setError("");
     setUploadLimit("");
   }
@@ -376,6 +416,7 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
   </div>;
   return (
     <>
+      {driveClientId && <GoogleOrderBackup clientId={driveClientId} order={backupOrder} canRestore={step === 0 && uploads.length === 0} onRestore={restoreOrder} />}
       <ol className="order-flow-steps" aria-label="Print progress" role="list">
         {["Documents", "Review", "QR code"].map((label, index) => <li key={label} aria-current={index === step ? "step" : undefined} data-complete={index < step || undefined}>
           <span className="order-step-marker" aria-hidden="true">{index < step ? <Check size={15} /> : index + 1}</span>

@@ -1,0 +1,20 @@
+# Local configuration and credentials
+.env*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Installed dependencies, logs, and desktop metadata
+node_modules/
+*.log
+.DS_Store
+Desktop.ini
+Thumbs.db
+~$*.docx
+
+# Local coursework and payment screen previews
+/QPrint Startup Introduction.docx
+/QPrint Startup Introduction - *.docx
+/qprint-payment-*-preview.jpg

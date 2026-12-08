@@ -128,6 +128,26 @@
 .order-page .drive-copy-actions + [role="status"] p { margin-top: 8px; }
 .order-page .drive-copy .inline-error { margin-top: 8px; font-size: inherit; }
 .order-page .drive-copy-complete { color: var(--flow-green); font-weight: 650; }
+.order-drive {
+  margin: 16px 0;
+  border: 1px solid var(--flow-border);
+  border-radius: 10px;
+  background: #fff;
+  padding: 12px;
+  font-size: 15px;
+}
+.order-drive p { margin: 8px 0; line-height: 1.5; color: var(--flow-muted); }
+.order-drive .inline-error { color: var(--danger, #9f302a); margin: 8px 0; }
+.order-drive-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.order-drive-status { min-width: 0; overflow-wrap: anywhere; color: var(--flow-muted); }
+.order-drive > div:last-child:not([hidden]) { border-top: 1px solid var(--flow-border); margin-top: 10px; padding-top: 10px; }
+.order-drive-list, .order-drive-files { list-style: none; padding: 0; margin: 8px 0; }
+.order-drive-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 6px 0; gap: 6px; }
+.order-drive-list li + li { border-top: 1px solid var(--flow-border); }
+.order-drive-list small { display: block; color: var(--flow-muted); }
+.order-drive-details { border: 1px solid var(--flow-border); border-radius: 8px; margin-top: 10px; padding: 10px; }
+.order-drive-files li { overflow-wrap: anywhere; }
+.order-drive-busy { display: flex; align-items: center; gap: 6px; }
 .review-print-preview { display: grid; justify-items: start; gap: 10px; margin: 12px 0 16px; }
 .track-shell { max-width: 580px; margin: auto; padding: 32px 16px; }
 .track-home { display: inline-flex; margin-bottom: 16px; color: var(--flow-green); font-weight: 700; }
