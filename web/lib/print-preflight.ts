@@ -1,7 +1,6 @@
 import "server-only";
-import { stat } from "node:fs/promises";
-import path from "node:path";
 import type { Pool, RowDataPacket } from "mysql2/promise";
+import { orderDocumentExists } from "@/lib/document-storage";
 import { getPrinterMonitor } from "@/lib/printer-monitor";
 import { PrintQuoteError } from "@/lib/print-quote";
 import { readPaperRuns, type PaperRun } from "@/lib/paper-runs";
@@ -22,13 +21,10 @@ export async function checkOrderBeforePayment(connection: Pick<Pool, "query">, j
   const [documents] = await connection.query<(RowDataPacket & {
     file_path: string; deleted_at: Date | null; expires_at: Date | null;
   })[]>("SELECT file_path, deleted_at, expires_at FROM documents WHERE job_id = ?", [jobId]);
-  const root = path.resolve(process.cwd(), "storage", "documents") + path.sep;
   const now = new Date();
   const available = await Promise.all(documents.map(async (file) => {
     if (file.deleted_at || (file.expires_at && file.expires_at <= now)) return false;
-    const target = path.resolve(process.cwd(), file.file_path);
-    if (!target.startsWith(root)) return false;
-    return stat(target).then((info) => info.isFile() && info.size > 0, () => false);
+    return orderDocumentExists(file.file_path);
   }));
   if (!available.length || available.includes(false)) {
     throw new PrintQuoteError("This order's files are unavailable. Ask the customer to upload them again before paying.");

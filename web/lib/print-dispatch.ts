@@ -1,10 +1,9 @@
 import "server-only";
 import { randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { PDFDocument } from "pdf-lib";
 import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
 import { db } from "@/lib/db";
+import { readOrderDocument } from "@/lib/document-storage";
 import { paperChangeNeeded, planPrintBatch, printBatchLookahead } from "@/lib/print-batch";
 import { readPaperRuns, type PaperRun } from "@/lib/paper-runs";
 import { pageNumbers, printColors, type PrintColor } from "@/lib/print-colors";
@@ -185,21 +184,20 @@ export async function mixedPageColors(jobId: number, connection: PoolConnection,
 export async function buildPrintPdf(jobId: number, selection?: number[] | null, connection: Pick<Pool, "query"> = db) {
   const files = await printDocuments(jobId, connection);
   const output = await PDFDocument.create();
-  const root = path.resolve(process.cwd(), "storage", "documents") + path.sep;
   let offset = 0;
   for (const file of files) {
-    const filename = path.resolve(process.cwd(), file.file_path);
-    if (!filename.startsWith(root)) throw new Error("Original file is unavailable.");
     const ranges: PrintRange[] | null = typeof file.page_ranges === "string" ? JSON.parse(file.page_ranges) : file.page_ranges;
-    if (!selection) {
-      await appendPrintPages(output, await readFile(filename), ranges ?? []);
-    } else {
+    let selected = ranges ?? [];
+    if (selection) {
       const pages = pageNumbers(ranges ?? []);
-      const selected = selection.filter((page) => page > offset && page <= offset + pages.length)
+      selected = selection.filter((page) => page > offset && page <= offset + pages.length)
         .map((page) => ({ start: pages[page - offset - 1], end: pages[page - offset - 1] }));
       offset += pages.length;
-      if (selected.length) await appendPrintPages(output, await readFile(filename), selected);
+      if (!selected.length) continue;
     }
+    const bytes = await readOrderDocument(file.file_path);
+    if (!bytes) throw new Error("Original file is unavailable.");
+    await appendPrintPages(output, bytes, selected);
   }
   if (selection && output.getPageCount() !== selection.length) throw new Error("The selected reprint pages are unavailable.");
   const data = await output.save();

@@ -5,6 +5,9 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   cacheComponents: true,
   partialPrefetching: true,
+  outputFileTracingExcludes: {
+    "/*": ["./storage/documents/**/*"],
+  },
   experimental: {
     // Next.js 16.4 can repeatedly reload tabs after restoring its development build cache.
     turbopackFileSystemCacheForDev: false,

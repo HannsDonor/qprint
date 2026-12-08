@@ -1,7 +1,6 @@
-import { rm } from "node:fs/promises";
-import path from "node:path";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { db } from "@/lib/db";
+import { deleteOrderDocument } from "@/lib/document-storage";
 import { collectedFilesDeadline, paidFilesDeadline } from "@/lib/order-retention";
 
 export class DocumentsUnavailableError extends Error {}
@@ -36,7 +35,6 @@ export async function cleanupExpiredDocuments() {
     FROM documents WHERE expires_at <= ? AND deleted_at IS NULL ORDER BY expires_at LIMIT 100`, [cutoff]);
   if (!candidates.length) return;
 
-  const storageRoot = path.resolve(process.cwd(), "storage", "documents") + path.sep;
   const connection = await db.getConnection();
   try {
     for (const candidate of candidates) {
@@ -47,9 +45,7 @@ export async function cleanupExpiredDocuments() {
           FROM documents WHERE id = ? AND expires_at <= ? AND deleted_at IS NULL FOR UPDATE`, [candidate.id, cutoff]);
         const document = documents[0];
         if (document) {
-          const resolvedPath = path.resolve(process.cwd(), document.file_path);
-          if (!resolvedPath.startsWith(storageRoot)) throw new Error("Document path is outside the storage directory.");
-          if (!document.source_document_id) await rm(resolvedPath, { force: true });
+          if (!document.source_document_id) await deleteOrderDocument(document.file_path);
           await connection.execute(`UPDATE documents SET deleted_at = ? WHERE id = ?`, [new Date(), candidate.id]);
         }
         await connection.commit();

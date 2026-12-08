@@ -1,8 +1,7 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import type { RowDataPacket } from "mysql2";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { readOrderDocument } from "@/lib/document-storage";
 import { findOwnerShop } from "@/lib/owner-data";
 import { canOperateCounter, getOwnerSession } from "@/lib/session";
 
@@ -20,17 +19,15 @@ export async function GET(request: Request) {
         AND (j.status IN ('queued', 'printing') OR (? AND j.status = 'ready_for_pickup'))
         AND d.deleted_at IS NULL AND (d.expires_at IS NULL OR d.expires_at > ?)`, [fileId, shop.shopId, session.role === "shop_owner", new Date()]);
     const file = rows[0];
-    const storageRoot = path.resolve(process.cwd(), "storage", "documents");
-    const location = file ? path.resolve(process.cwd(), file.file_path) : null;
-    if (!file || !location?.startsWith(storageRoot + path.sep)) return NextResponse.json({ error: "Print file is unavailable." }, { status: 404 });
+    const bytes = file ? await readOrderDocument(file.file_path) : null;
+    if (!file || !bytes) return NextResponse.json({ error: "Print file is unavailable." }, { status: 404 });
     const name = `${file.job_code} ${file.original_filename}`.replace(/[^\w. -]/g, "_");
-    return new Response(new Uint8Array(await readFile(location)), { headers: {
+    return new Response(bytes, { headers: {
       "Content-Type": "application/octet-stream",
       "Content-Disposition": `attachment; filename="${name}"`,
       "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
     } });
   } catch (error) {
-    if ((error as { code?: string }).code === "ENOENT") return NextResponse.json({ error: "Print file is unavailable." }, { status: 404 });
     console.error("Could not open print file", error);
     return NextResponse.json({ error: "Could not open print file." }, { status: 500 });
   }

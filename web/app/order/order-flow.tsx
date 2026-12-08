@@ -300,6 +300,7 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
       for (const document of files) form.append("documents", document.file, document.file.name);
       const response = await fetch("/api/orders", { method: "POST", body: form });
       const body = await response.json().catch(() => null);
+      if (response.status === 413) throw new Error(body?.error ?? "This upload is too large. Use smaller PDFs or split them into separate orders.");
       if (!body) throw new Error("QPrint couldn’t confirm your order. Check that the site is available before trying again.");
       if (!response.ok) throw new Error(body.error ?? "Could not create the order.");
       const created = body as OrderResult;

@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PDFDocument } from "pdf-lib";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { cleanupExpiredDocuments } from "@/lib/document-cleanup";
+import { deleteOrderDocument, saveOrderDocument } from "@/lib/document-storage";
 import { paymentDeadline } from "@/lib/order-retention";
 import { newPickupDetails } from "@/lib/pickup-order";
 import { colorRanges, pageNumbers, printColors, type PrintRange } from "@/lib/print-colors";
@@ -113,8 +113,6 @@ export async function POST(request: Request) {
   const documents: UploadedDocument[] = [];
   let paperRuns: PaperRun[] = [];
   let totalBytes = 0;
-  const storageDirectory = path.join(process.cwd(), "storage", "documents");
-  await mkdir(storageDirectory, { recursive: true, mode: 0o700 });
 
   try {
     const printPreview = await PDFDocument.create();
@@ -173,6 +171,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Could not connect to the QPrint database." }, { status: 503 });
   }
   const writtenPaths: string[] = [];
+  let committing = false;
   try {
     await connection.beginTransaction();
 
@@ -189,10 +188,8 @@ export async function POST(request: Request) {
     const jobId = jobResult.insertId;
 
     for (const document of documents) {
-      const absolutePath = path.join(storageDirectory, document.storedName);
-      await writeFile(absolutePath, document.bytes, { flag: "wx", mode: 0o600 });
-      writtenPaths.push(absolutePath);
-      document.path = path.relative(process.cwd(), absolutePath).split(path.sep).join("/");
+      document.path = await saveOrderDocument(document.storedName, document.bytes);
+      writtenPaths.push(document.path);
       const originalFilename = document.file.name.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 255) || "document.pdf";
       await connection.execute(`INSERT INTO documents
         (job_id, original_filename, stored_filename, file_path, file_size, mime_type, page_count, page_ranges, expires_at)
@@ -208,6 +205,7 @@ export async function POST(request: Request) {
 
     await connection.execute(`INSERT INTO job_status_history (job_id, previous_status, new_status, remarks)
       VALUES (?, NULL, 'awaiting_payment', 'Print order submitted; awaiting in-shop payment.')`, [jobId]);
+    committing = true;
     await connection.commit();
 
     return NextResponse.json({
@@ -221,7 +219,10 @@ export async function POST(request: Request) {
     }, { status: 201 });
   } catch (error) {
     await connection.rollback().catch((rollbackError: unknown) => console.error("Could not roll back QPrint order", rollbackError));
-    await Promise.all(writtenPaths.map((filePath) => rm(filePath, { force: true })));
+    // A lost commit response may mean the order was saved. Keep its files in that case.
+    if (!committing) await Promise.all(writtenPaths.map((filePath) => deleteOrderDocument(filePath).catch((cleanupError: unknown) => {
+      console.error("Could not remove an uncommitted order document", cleanupError);
+    })));
     console.error("Could not create QPrint order", error);
     return NextResponse.json({ error: "Could not create this order. Please try again." }, { status: 500 });
   } finally {
