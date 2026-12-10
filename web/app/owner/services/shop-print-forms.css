@@ -21,7 +21,7 @@
   width: 100%;
   min-width: 0;
   min-height: 44px;
-  border: 1px solid #cbd5d1;
+  border: 1px solid var(--qp-control-border);
   border-radius: 0.375rem;
   padding: 0.4rem;
   background: var(--paper);
@@ -42,7 +42,7 @@
 
 .shop-preset-list small {
   display: block;
-  color: #46574e;
+  color: var(--ink);
 }
 
 @media (max-width: 620px) {

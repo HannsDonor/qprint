@@ -20,13 +20,13 @@ function StorefrontBrand({ preview }: { preview: boolean }) {
   return preview ? <span className="order-brand">{brand}</span> : <Link href="/" className="order-brand" aria-label="QPrint home">{brand}</Link>;
 }
 
-export default function ShopStorefront({ shop, settings, logo, cover, preview = false }: {
-  shop: StorefrontShop; settings: StorefrontSettings; logo?: string; cover?: string; preview?: boolean;
+export default function ShopStorefront({ shop, settings, logo, cover, preview = false, embedded = false }: {
+  shop: StorefrontShop; settings: StorefrontSettings; logo?: string; cover?: string; preview?: boolean; embedded?: boolean;
 }) {
   const { accent, hero, actionInk } = storefrontColors(settings);
   const style = { "--storefront-accent": accent, "--storefront-hero": hero, "--storefront-action-ink": actionInk } as CSSProperties;
-  const Heading = preview ? "h2" : "h1";
-  const SectionHeading = preview ? "h3" : "h2";
+  const Heading = preview || embedded ? "h2" : "h1";
+  const SectionHeading = preview || embedded ? "h3" : "h2";
   const hasRates = shop.rates.length > 0;
   const accepting = hasRates && shop.availability.open;
   const status = !hasRates ? "Printing prices coming soon" : accepting ? "Accepting print orders" : nextOpeningMessage(shop.availability.opensAt);
@@ -34,17 +34,17 @@ export default function ShopStorefront({ shop, settings, logo, cover, preview = 
   const about = settings.hideAbout ? null : settings.about.trim() || shop.description;
   const number = shop.contactNumber?.trim().replace(/[^+\d]/g, "");
 
-  return <div className="storefront" style={style}>
-    <header className="storefront-topbar">
+  return <div className="storefront" style={style} data-palette={settings.palette}>
+    {!embedded && <header className="storefront-topbar">
       <StorefrontBrand preview={preview} />
       {preview ? <span className="storefront-return">Find shops</span> : <Link className="storefront-return" href="/#find-a-shop">Find shops</Link>}
-    </header>
+    </header>}
     <div className="storefront-content">
       <section className="storefront-hero" data-layout={settings.layout}>
         <div className="storefront-hero-copy">
-          <div className="storefront-logo" aria-hidden="true">
+          {(logo || !embedded) && <div className="storefront-logo" aria-hidden="true">
             {logo ? <Image src={logo} alt="" fill unoptimized loading="eager" /> : [...shop.name.trim()][0]?.toLocaleUpperCase("en-PH")}
-          </div>
+          </div>}
           <div className="storefront-hero-text">
             <p className="storefront-status" data-open={accepting}><span />{status}</p>
             <Heading>{shop.name}</Heading>

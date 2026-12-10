@@ -43,7 +43,7 @@ export default function OrderConfirmation({ order, files }: { order: OrderResult
     <div className="qr-preview-card">
       {!expired && <div className="qr-code-frame">
         <QRCodeSVG id="pickup-qr" title="QPrint order QR code" value={JSON.stringify({ jobCode, qrToken })}
-          size={184} level="H" marginSize={4} fgColor="#1c4934" bgColor="#ffffff" />
+          size={184} level="H" marginSize={4} fgColor="#000000" bgColor="#ffffff" />
       </div>}
       <strong className="qr-reference">{jobCode}</strong>
       {order.priority && <strong className="order-priority-label">Priority printing</strong>}

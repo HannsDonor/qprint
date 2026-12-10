@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { readShopPrintRates } from "@/lib/print-shops";
 import { shopAvailability } from "@/lib/shop-hours";
 import { readShopHours, readShopPrioritySettings } from "@/lib/shop-print-settings";
-import { defaultStorefront, parseStorefrontSettings, type StorefrontAppearance, type StorefrontAsset, type StorefrontSettings, type StorefrontShop } from "@/lib/shop-storefront";
+import { defaultStorefront, parseStorefrontSettings, storefrontImagePath, type StorefrontAppearance, type StorefrontAsset, type StorefrontSettings, type StorefrontShop } from "@/lib/shop-storefront";
 
 export function storefrontTableMissing(error: unknown) {
   return (error as { code?: string })?.code === "ER_NO_SUCH_TABLE";
@@ -45,6 +45,18 @@ export async function readStorefrontShop(shopId: number) {
     hours, rates, availability: shopAvailability(Boolean(shop.is_active), hours), priorityFeeCents: priority?.enabled ? priority.feeCents : null,
   };
   return { shop: info, appearance };
+}
+
+export async function readPublicStorefront(shopId: number) {
+  const data = await readStorefrontShop(shopId);
+  if (!data) return null;
+  const { shop, appearance } = data;
+  return {
+    shop,
+    settings: appearance.settings,
+    logo: appearance.hasLogo ? storefrontImagePath(shop.id, "logo", appearance.revision) : undefined,
+    cover: appearance.hasCover ? storefrontImagePath(shop.id, "cover", appearance.revision) : undefined,
+  };
 }
 
 export async function readStorefrontImage(shopId: number, asset: StorefrontAsset) {

@@ -2,7 +2,7 @@
 .register-page {
   min-height: 100vh;
   padding: 0 24px 44px;
-  background: var(--qp-surface);
+  background: var(--qp-canvas);
   color: var(--ink);
 }
 
@@ -32,15 +32,14 @@
   border: 1px solid var(--qp-control-border);
   border-radius: 7px;
   background: var(--paper);
-  color: var(--green-dark);
+  color: var(--ink);
   font-size: 15px;
   font-weight: 650;
   line-height: 1.3;
 }
 
 .login-back:hover {
-  background: var(--mint);
-  color: var(--green-dark);
+  background: var(--qp-surface-raised);
 }
 
 .login-card,
@@ -148,7 +147,7 @@
   border: 0;
   border-radius: 7px;
   background: var(--green);
-  color: #fff;
+  color: var(--qp-action-ink);
   font: inherit;
   font-size: 16px;
   font-weight: 650;
@@ -156,7 +155,7 @@
 }
 
 .login-submit:hover:not(:disabled) {
-  background: var(--green-dark);
+  background: var(--qp-action-hover);
 }
 
 .login-submit:disabled {
@@ -179,10 +178,10 @@
 .login-error {
   margin-top: 13px;
   padding: 9px 12px;
-  border: 1px solid #eed4cd;
+  border: 1px solid var(--qp-danger-border);
   border-radius: 6px;
-  background: #fcf1ee;
-  color: #922f24;
+  background: var(--qp-danger-surface);
+  color: var(--qp-danger-ink);
   font-size: 15px;
   line-height: 1.5;
 }
