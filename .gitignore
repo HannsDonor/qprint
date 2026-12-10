@@ -6,6 +6,9 @@
 *.p12
 *.pfx
 
+# Local database export can contain customer and account data.
+/qprint_db.sql
+
 # Installed dependencies, logs, and desktop metadata
 node_modules/
 *.log
