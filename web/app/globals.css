@@ -5,7 +5,6 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  color-scheme: dark;
   --mint-50: #daf8dd;
   --mint-100: #c1f4c6;
   --mint-200: #bafabd;
@@ -23,6 +22,11 @@
   --palette-rust: #b14e46;
   --palette-olive: #7bae37;
   --palette-peach: #e3a393;
+}
+
+:root,
+.qp-dark-theme {
+  color-scheme: dark;
   --paper: color-mix(in srgb, var(--palette-slate) 25%, var(--palette-black));
   --ink: var(--palette-seashell);
   --line: var(--palette-slate);

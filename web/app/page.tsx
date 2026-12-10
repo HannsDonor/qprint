@@ -25,7 +25,7 @@ async function AvailableShops() {
 
 export default function Home() {
   return (
-    <div className="qprint-home">
+    <div className="qprint-home qp-glass-theme qp-glass-canvas">
       <header className="home-container home-glass home-header">
         <Link href="/" className="order-brand" aria-label="QPrint home">
           <span className="order-brand-mark" aria-hidden="true"><i /><i /><i /><i /></span>

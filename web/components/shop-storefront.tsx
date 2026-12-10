@@ -34,7 +34,7 @@ export default function ShopStorefront({ shop, settings, logo, cover, preview = 
   const about = settings.hideAbout ? null : settings.about.trim() || shop.description;
   const number = shop.contactNumber?.trim().replace(/[^+\d]/g, "");
 
-  return <div className="storefront" style={style} data-palette={settings.palette}>
+  return <div className={preview ? "storefront qp-dark-theme" : "storefront"} style={style} data-palette={settings.palette}>
     {!embedded && <header className="storefront-topbar">
       <StorefrontBrand preview={preview} />
       {preview ? <span className="storefront-return">Find shops</span> : <Link className="storefront-return" href="/#find-a-shop">Find shops</Link>}

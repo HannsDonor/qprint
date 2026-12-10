@@ -24,7 +24,7 @@
 }
 .storefront-palette-custom { grid-column: 1 / -1; }
 .storefront-editor-form label:has(input:checked) { border-color: var(--green); background: var(--mint); font-weight: 660; }
-.storefront-editor-form label:has(input:focus-visible), .storefront-text-field textarea:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.storefront-editor-form label:has(input:focus-visible), .storefront-text-field textarea:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .storefront-editor-form label:has(input:disabled) { cursor: default; }
 .storefront-swatch { width: 18px; height: 18px; flex: none; border: 1px solid var(--line); border-radius: 50%; }
 .storefront-swatch-spectrum { background: conic-gradient(#bf3543, #ed9d25, #6eaf61, #3882aa, #9565bd, #bf3543); }
