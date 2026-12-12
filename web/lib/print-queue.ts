@@ -35,8 +35,25 @@ export type QueueJob = {
   dispatch?: PrintAttempt & { error: string | null; held?: boolean; reprintPages?: number[] | null };
   manualLinked?: boolean;
   outputCheck?: boolean;
-  paperRun?: { index: number; total: number };
+  paperRun?: { index: number; total: number; pages?: number[] };
 };
+
+// Dispatch indexes the selected pages across all files, starting at one.
+export function queuePreviewPages(job: QueueJob) {
+  if (job.filesUnavailable || job.files.some((file) => !file.ranges.length)) return [];
+  const pages: { fileIndex: number; page: number; color: string | undefined }[] = [];
+  for (const [fileIndex, file] of job.files.entries()) {
+    for (const { start, end, color } of file.ranges) {
+      for (let page = start; page <= end; page++) {
+        pages.push({ fileIndex, page, color: job.settings?.color === "mixed" ? color : job.settings?.color });
+      }
+    }
+  }
+  const selection = job.dispatch?.reprintPages ?? (job.paperRun ? job.paperRun.pages ?? [] : null);
+  if (!selection) return pages;
+  if (selection.some((number) => !pages[number - 1])) return [];
+  return selection.map((number) => pages[number - 1]);
+}
 
 export type PrintQueueData = {
   queue: QueueJob[];

@@ -651,7 +651,40 @@ button.print-lane-summary:active { background: rgb(25 98 63 / 12%); }
   animation: qp-fade var(--qp-fast) ease-out backwards;
 }
 .print-lane-selection:focus { outline: 2px solid var(--green); outline-offset: -2px; }
-.print-lane-details { display: grid; gap: 10px; justify-items: start; font-size: 15px; }
+.print-lane-name small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.print-lane-selection:has(.queue-preview) {
+  display: grid;
+  grid-template-columns: minmax(0, 36%) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.queue-preview { min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; }
+.queue-sheet {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 264px;
+  padding: 14px;
+  border: 0;
+  background: var(--qp-surface);
+  color: var(--qp-muted);
+  font-size: 14px;
+  cursor: zoom-in;
+}
+.queue-sheet canvas { width: auto; height: auto; max-width: 100%; max-height: 236px; box-shadow: 0 2px 9px rgb(18 69 46 / 16%); }
+.print-lane-selection:has(.queue-sheet[aria-pressed="true"]) { grid-template-columns: minmax(0, 1fr); }
+.queue-sheet[aria-pressed="true"] { height: auto; cursor: zoom-out; }
+.queue-sheet[aria-pressed="true"] canvas { max-height: none; }
+.queue-preview-nav { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 0 6px; }
+.queue-preview-nav > span { display: flex; gap: 4px; min-width: 0; white-space: nowrap; color: var(--ink); font-size: 14px; }
+.queue-preview-nav > span > span { overflow: hidden; text-overflow: ellipsis; }
+.queue-preview-nav button { display: grid; place-items: center; flex: none; width: 40px; height: 42px; border: 0; color: var(--green-dark); background: transparent; cursor: pointer; }
+.queue-preview-nav button:disabled { opacity: .35; cursor: default; }
+.queue-preview button:focus-visible { outline: 2px solid var(--green); outline-offset: -3px; }
+@container print-queue (max-width: 680px) {
+  .print-lane-selection:has(.queue-preview) { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+}
+.print-lane-details { display: grid; min-width: 0; gap: 10px; justify-items: start; font-size: 15px; }
 .print-lane-details p, .printer-settings p { margin: 0; color: var(--qp-muted); }
 .print-lane-ready { min-height: 44px; max-width: 100%; white-space: normal; }
 .print-lane-ready[data-output-check="true"] { background: var(--green); color: var(--paper); }

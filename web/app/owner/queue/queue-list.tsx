@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import ReprintPagesForm from "@/components/reprint-pages-form";
 import { formatPages, pageNumbers, printColorLabels, printColors, type PrintColorMode } from "@/lib/print-colors";
 import { canCancelPrint, counterQueueHandoff, isActivePrintJob, isWaitingPrintJob, queueOrderSelection, type CounterOrder, type PrintQueueData, type QueueJob, type QueueSelection, type WindowsJob } from "@/lib/print-queue";
+import QueuePreview from "./queue-preview";
 import ReaderSetup from "./reader-setup";
 
 const currency = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
@@ -499,7 +500,9 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
             title={job.job_code}
             description={[
               job.priority ? "Priority" : null,
-              ...(job.paperRun && job.settings ? [job.settings.paper, `Run ${job.paperRun.index + 1} of ${job.paperRun.total}`] : []),
+              job.settings?.paper,
+              job.paperRun ? `Run ${job.paperRun.index + 1} of ${job.paperRun.total}` : null,
+              job.files.length > 1 ? `${job.files.length} files` : !counter ? job.files[0]?.name : null,
             ].filter(Boolean).join(" · ") || undefined}
             status={confirmingRun ? "" : job === next ? "Up next" : rowStatus(job)}
             print={job.print}
@@ -512,6 +515,7 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
               ? { orderCode: job.job_code, busy: canceling, onClick: () => void cancelPrint(job) } : undefined}
           >
             {selected && <section ref={details} tabIndex={-1} id="print-order-details" className="print-lane-selection" aria-labelledby={`${rowId}-title`}>
+              <QueuePreview key={`${job.paperRun?.index}:${job.dispatch?.reprintPages?.join(",")}`} job={job} counter={counter} />
               <QueueOrderDetails job={job} counter={counter} available={unlinked}
                 canPrint={canPrint && (job.settings?.color !== "mixed" || Boolean(data.printer?.mixedColor))} onChange={refreshSoon} />
             </section>}

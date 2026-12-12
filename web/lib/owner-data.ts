@@ -230,7 +230,7 @@ export async function getOwnerQueue(shopId: number, { includeFiles = true } = {}
     const attempt = dispatchByJob.get(row.id);
     const runs = readPaperRuns(row.paper_runs);
     const currentRun = runs[row.paper_run_index];
-    const paperRun = runs.length ? { index: row.paper_run_index, total: runs.length } : undefined;
+    const paperRun = runs.length ? { index: row.paper_run_index, total: runs.length, pages: files.has(row.id) ? currentRun?.pages : undefined } : undefined;
     const windowsJob = paperRun && !attempt ? undefined : printer?.jobs.find((job) => job.key === links.get(row.id))
       ?? printer?.jobs.find((job) => job.orderCode === row.job_code && !assignedKeys.has(job.key)
         && (!job.attemptId || job.attemptId === attempt?.attempt_id));

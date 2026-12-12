@@ -13,6 +13,12 @@ const paperSizes: Record<string, [number, number]> = {
   Short: [850, 1100], Long: [850, 1300], Letter: [850, 1100], Legal: [850, 1400],
 };
 export const printPaperSizes = Object.keys(paperSizes);
+export function printSheetSize(paper: string, orientation: string) {
+  if (!printPaperSizes.includes(paper)) return null;
+  const [short, long] = paperSizes[paper];
+  return orientation === "landscape" ? [long, short] : [short, long];
+}
+
 export type PrintOrientation = "portrait" | "landscape";
 export type PrintPageLayout = { paper: string | null; orientation: PrintOrientation | null };
 const detectablePaperSizes = Object.entries(paperSizes).filter(([paper]) => paper !== "Short");
@@ -47,10 +53,10 @@ export async function fitPrintPreview(source: PDFDocument, paper: string | reado
   for (const [index, page] of source.getPages().entries()) {
     signal?.throwIfAborted();
     const size = typeof paper === "string" ? paper : paper[index];
-    if (!printPaperSizes.includes(size)) throw new Error("Choose a paper size to preview.");
-    const [shortSide, longSide] = paperSizes[size];
     const layout = typeof orientation === "string" ? orientation : orientation[index];
-    const [width, height] = (layout === "landscape" ? [longSide, shortSide] : [shortSide, longSide]).map((dimension) => dimension * 0.72);
+    const dimensions = printSheetSize(size, layout);
+    if (!dimensions) throw new Error("Choose a paper size to preview.");
+    const [width, height] = dimensions.map((dimension) => dimension * 0.72);
     const { box, rotation, width: pageWidth, height: pageHeight } = visiblePage(page);
     const sheet = preview.addPage([width, height]);
     if (!page.node.Contents()) continue;
