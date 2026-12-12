@@ -745,6 +745,9 @@ button.print-lane-summary:active { background: rgb(25 98 63 / 12%); }
 .print-retry input { margin-top: 4px; accent-color: #306e4a; }
 .counter-display-link { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; margin-top: 6px; color: var(--green-dark); font-size: 14px; }
 .counter-display-link:hover { text-decoration: underline; }
+.canceled-prints-toggle { display: flex; padding: 0; background: none; border: 0; cursor: pointer; }
+.canceled-prints-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.print-lane-list[hidden] { display: none; }
 .queue-payment-result { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px; border: 1px solid #c4ddd0; border-radius: 9px; background: var(--mint); animation: qp-enter var(--qp-enter) var(--qp-ease) backwards; }
 .scanner-queue-result p { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--green-dark); font-weight: 650; }
 .scanner-queue-result svg { flex: none; }

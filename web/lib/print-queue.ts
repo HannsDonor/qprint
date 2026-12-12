@@ -57,6 +57,7 @@ export function queuePreviewPages(job: QueueJob) {
 
 export type PrintQueueData = {
   queue: QueueJob[];
+  canceled?: QueueJob[];
   printer: PrinterView | null;
   monitor: "unavailable" | "unpaired" | "offline" | "online";
   automation?: boolean;
@@ -85,6 +86,7 @@ export function counterQueueHandoff(queue: Pick<QueueJob, "job_code">[], pending
 }
 
 export function isActivePrintJob(job: QueueJob) {
+  if (job.dispatch?.cancellation === "canceled") return false;
   if (job.dispatch?.cancellation === "requested") return true;
   if (job.print !== null && !["Waiting", "Canceled"].includes(job.print.status)) return true;
   if (job.dispatch?.held || job.dispatch?.state === "failed" || job.dispatch?.state === "review") return false;
@@ -92,8 +94,14 @@ export function isActivePrintJob(job: QueueJob) {
     || (job.status === "printing" && !job.filesUnavailable);
 }
 
+// Canceling the attempt does not void the paid order. Staff can still retry it until its files expire.
+export function canceledPrints(jobs: QueueJob[]) {
+  return jobs.filter((job) => job.dispatch?.cancellation === "canceled" && !job.filesUnavailable);
+}
+
 export function visibleQueueJobs(jobs: QueueJob[], autoBlocker?: QueueJob) {
   return jobs.flatMap<QueueJob>((job) => {
+    if (job.dispatch?.cancellation === "canceled") return [];
     if (!job.filesUnavailable) return [job];
     // An idle printer can flag an old paper run for checking on reconnect.
     // Keep only live work and the review that must be resolved to resume auto-print.

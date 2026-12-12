@@ -11,7 +11,7 @@ import { planPrintBatch } from "@/lib/print-batch";
 import { readPaperRuns, type PaperRun } from "@/lib/paper-runs";
 import { getPrinterMonitor } from "@/lib/printer-monitor";
 import { printerTestStatus, readPrinterTest } from "@/lib/printer-test";
-import { isActivePrintJob, isWaitingPrintJob, visibleQueueJobs, type PrintQueueData, type QueueFile, type QueueJob } from "@/lib/print-queue";
+import { canceledPrints, isActivePrintJob, isWaitingPrintJob, visibleQueueJobs, type PrintQueueData, type QueueFile, type QueueJob } from "@/lib/print-queue";
 
 export type OwnerContext = {
   userId: number;
@@ -282,7 +282,7 @@ export async function getOwnerQueue(shopId: number, { includeFiles = true } = {}
   } : undefined;
   const test = includeFiles && monitor !== "unavailable" ? await readPrinterTest(shopId) : undefined;
   const printerTest = test ? { state: printerTestStatus(test), error: test.error } : test;
-  return { queue, printer, monitor, automation, autoPrint: printAutomation?.enabled, autoBlocker: blocked?.job_code ?? null,
+  return { queue, canceled: includeFiles ? canceledPrints(jobs) : undefined, printer, monitor, automation, autoPrint: printAutomation?.enabled, autoBlocker: blocked?.job_code ?? null,
     printerTest, activeBatch, printerSelection };
 }
 
