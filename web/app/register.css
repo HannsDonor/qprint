@@ -147,6 +147,10 @@
   cursor: pointer;
 }
 
+.printer-approve {
+  margin-inline: auto;
+}
+
 .login-submit:hover:not(:disabled) {
   background: var(--green-dark);
 }
