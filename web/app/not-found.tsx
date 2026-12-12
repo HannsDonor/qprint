@@ -3,7 +3,7 @@ import QPrintBrand from "@/components/qprint-brand";
 import "./register.css";
 
 export default function NotFound() {
-  return <main className="login-page qp-page-art">
+  return <main className="login-page">
     <header className="qp-topbar"><QPrintBrand /></header>
     <section className="login-card" aria-labelledby="missing-page-title">
       <h1 id="missing-page-title">Page not found</h1>

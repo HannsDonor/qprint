@@ -111,6 +111,12 @@
 .order-price-estimates b { color: var(--flow-green); white-space: nowrap; }
 .order-page .review-print-details { grid-column: 1 / -1; color: var(--qp-muted); font-size: 14px; }
 .order-page .qr-download { display: inline-flex; justify-content: center; align-items: center; gap: 8px; min-height: 44px; font-size: 15px; }
+.order-page .qr-track-link { margin: 12px 0 2px; }
+.order-page .qr-preview-card { border-color: var(--qp-panel-border); border-radius: var(--qp-radius); box-shadow: var(--qp-card-shadow); }
+.remember-order-choice { display: flex; align-items: flex-start; gap: 10px; margin-top: 16px; padding: 12px; border: 1px solid var(--line); border-radius: var(--qp-control-radius); }
+.remember-order-choice input { flex: none; margin-top: 4px; accent-color: var(--green); }
+.remember-order-choice span { display: grid; gap: 3px; }
+.remember-order-choice small { color: var(--qp-muted); font-size: 14px; }
 .order-page .order-summary { margin-bottom: 14px; }
 .order-page .drive-copy {
   margin: 20px 0 16px;
@@ -182,7 +188,7 @@
 /* Readable order headings, controls, and estimates */
 .order-page {
   display: flow-root;
-  background: var(--qp-page);
+  background: transparent;
   color: var(--ink);
 }
 
@@ -190,7 +196,7 @@
 .order-page .sidebar-shop-card,
 .order-page .shop-detail-dialog {
   background: var(--qp-panel);
-  border-color: var(--line);
+  border-color: var(--qp-panel-border);
   box-shadow: var(--qp-panel-shadow);
 }
 
@@ -232,7 +238,8 @@
 .order-page .settings-group input,
 .order-page .page-range-row input {
   border-color: var(--qp-control-border);
-  background: var(--qp-surface);
+  background: var(--qp-field);
+  box-shadow: var(--qp-field-shadow);
 }
 
 .order-page .shop-search input::placeholder {
@@ -474,7 +481,7 @@
 .order-page .order-step-card,
 .order-page .track-card {
   padding: clamp(20px, 3.2vw, 34px);
-  border-radius: var(--qp-radius);
+  border-radius: var(--qp-panel-radius);
   animation: qp-enter var(--qp-enter) var(--qp-ease) backwards;
 }
 .order-page .order-step-card { padding-bottom: 0; }
@@ -510,7 +517,7 @@
   min-height: 204px;
   border-color: #9ebcab;
   border-radius: var(--qp-radius);
-  background: #f0f8f3;
+  background: var(--qp-field);
   transition: background-color var(--qp-fast), border-color var(--qp-fast);
 }
 .order-page .upload-icon {

@@ -1,0 +1,39 @@
+.recent-order-button {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 13px;
+  border: 1px solid var(--qp-action-border);
+  border-radius: var(--qp-control-radius);
+  background: var(--qp-action-tint);
+  color: var(--green-dark);
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.recent-order-button:hover { border-color: var(--green); background: var(--qp-action-hover); }
+a.recent-order-button, .recent-orders { margin-bottom: 16px; }
+.recent-orders summary { display: list-item; width: fit-content; list-style-position: inside; }
+.recent-orders ul {
+  display: grid;
+  width: fit-content;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.recent-orders li a {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--qp-control-radius);
+  background: var(--paper);
+  color: var(--green-dark);
+  font-size: 14px;
+  font-weight: 600;
+}
+.recent-orders li a:hover { border-color: var(--green); }

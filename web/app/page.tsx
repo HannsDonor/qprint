@@ -7,6 +7,7 @@ import QPrintBrand from "@/components/qprint-brand";
 import { db } from "@/lib/db";
 import { listPrintShops, summarizePrintRates } from "@/lib/print-shops";
 import HomePrintDemo from "./home-print-demo";
+import HomeResumeOrder from "./home-resume-order";
 import HomeShopSearch from "./home-shop-search";
 import HomeUploadStatus from "./home-upload-status";
 import "./home.css";
@@ -77,6 +78,7 @@ export default function Home() {
         </section>
         <section className="home-container home-shop-search" id="find-a-shop" aria-labelledby="home-search-title">
           <h2 id="home-search-title">Find a print shop</h2>
+          <HomeResumeOrder />
           <Suspense fallback={<p className="home-shop-message" role="status">Loading print shops…</p>}>
             <AvailableShops />
           </Suspense>

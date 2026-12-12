@@ -1,22 +1,49 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { readPublicStorefront } from "@/lib/shop-storefront-data";
 
 type Storefront = NonNullable<Awaited<ReturnType<typeof readPublicStorefront>>>;
-type Result = { data: Storefront } | { error: string };
+type Result = { data: Storefront; StorefrontView: typeof import("@/components/shop-storefront").default } | { error: string };
+type ShopLoad = { result: Result | null; request: Promise<Result>; freshUntil: number };
 
-const ShopStorefront = dynamic(() => import("@/components/shop-storefront"), {
-  loading: () => <p className="home-shop-dialog-message" role="status">Loading print shop…</p>,
-});
+const shopLoads = new Map<number, ShopLoad>();
+const shopFreshnessMs = 10_000;
 
-export default function HomeShopDialog({ shopId, name, onClose }: {
-  shopId: number; name: string; onClose: () => void;
+async function fetchShop(shopId: number): Promise<Result> {
+  try {
+    const [response, { default: StorefrontView }] = await Promise.all([
+      fetch(`/api/shop/${shopId}`, { signal: AbortSignal.timeout(12_000) }),
+      import("@/components/shop-storefront"),
+    ]);
+    if (response.ok) return { data: await response.json() as Storefront, StorefrontView };
+    if (response.status === 404) return { error: "This print shop could not be found." };
+  } catch { /* Retry on the next open. */ }
+  return { error: "Could not load this print shop." };
+}
+
+export function loadHomeShop(shopId: number) {
+  const cached = shopLoads.get(shopId);
+  if (cached && cached.freshUntil > Date.now()) return cached;
+  shopLoads.delete(shopId);
+  const load: ShopLoad = { result: null, request: fetchShop(shopId), freshUntil: Infinity };
+  shopLoads.set(shopId, load);
+  if (shopLoads.size > 4) shopLoads.delete(shopLoads.keys().next().value!);
+  void load.request.then((result) => {
+    load.result = result;
+    load.freshUntil = Date.now() + shopFreshnessMs;
+    if ("error" in result && shopLoads.get(shopId) === load) shopLoads.delete(shopId);
+  });
+  return load;
+}
+
+export default function HomeShopDialog({ load, name, address, onClose }: {
+  load: ShopLoad; name: string; address: string; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [result, setResult] = useState<Result | null>(null);
+  const [result, setResult] = useState(load.result);
+  const [showLoading, setShowLoading] = useState(false);
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -32,18 +59,17 @@ export default function HomeShopDialog({ shopId, name, onClose }: {
   }, []);
 
   useEffect(() => {
-    const request = new AbortController();
-    fetch(`/api/shop/${shopId}`, { signal: request.signal })
-      .then(async (response) => {
-        if (response.ok) return { data: await response.json() as Storefront };
-        return { error: response.status === 404 ? "This print shop could not be found." : "Could not load this print shop." };
-      })
-      .then((value) => { if (!request.signal.aborted) setResult(value); })
-      .catch(() => {
-        if (!request.signal.aborted) setResult({ error: "Could not load this print shop." });
-      });
-    return () => request.abort();
-  }, [shopId]);
+    let active = true;
+    const timer = load.result ? undefined : window.setTimeout(() => setShowLoading(true), 180);
+    void load.request.then((value) => {
+      window.clearTimeout(timer);
+      if (active) setResult(value);
+    });
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [load]);
 
   function dismiss() {
     dialog.current?.close();
@@ -66,8 +92,12 @@ export default function HomeShopDialog({ shopId, name, onClose }: {
         </button>
       </div>
       <div className="home-shop-dialog-body">
-        {!result ? <p className="home-shop-dialog-message" role="status">Loading print shop…</p>
-          : "data" in result ? <ShopStorefront {...result.data} embedded />
+        {!result ? <div className="home-shop-dialog-preview">
+          <h2>{name}</h2>
+          <p>{address}</p>
+          {showLoading && <p role="status">Loading print shop…</p>}
+        </div>
+          : "data" in result ? <result.StorefrontView {...result.data} embedded />
           : <p className="home-shop-dialog-message" role="alert">{result.error}</p>}
       </div>
     </div>

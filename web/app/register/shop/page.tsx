@@ -57,7 +57,7 @@ export default function ShopRegistrationPage() {
   }
 
   return (
-    <main className="register-page qp-page-art">
+    <main className="register-page">
       <header className="qp-topbar">
         <QPrintBrand />
         <Link href="/login" className="qp-nav-action">Shop sign in</Link>

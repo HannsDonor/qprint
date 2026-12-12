@@ -25,7 +25,7 @@ export default function CounterDisplay({ initialShop }: { initialShop: string })
     void refresh();
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, []);
-  return <main className="pickup-display qp-page-art">
+  return <main className="pickup-display">
     <header className="qp-topbar"><QPrintBrand /></header>
     <div className="pickup-display-content">
       <h1>{data?.shopName ?? initialShop}</h1>

@@ -101,10 +101,9 @@
 .shop-status-label{font-size:11.5px;font-weight:700;white-space:nowrap}
 .shop-status-error{position:absolute;top:calc(100% + 5px);left:0;z-index:3;padding:3px 7px;border:1px solid #f0d9d3;border-radius:4px;background:#fff;color:#a3483b;font-size:10px;white-space:nowrap}
 
-.owner-app.qp-page-art {
-  --qp-art-opacity: .24;
+.owner-app {
   display: flow-root;
-  background: var(--qp-page);
+  background: transparent;
   color: var(--ink);
   font-size: 16px;
 }
@@ -121,7 +120,7 @@
 .owner-app .service-create-form,
 .owner-app .owner-settings-panel {
   background: var(--qp-panel);
-  border-color: var(--line);
+  border-color: var(--qp-panel-border);
   border-radius: var(--qp-radius);
   box-shadow: var(--qp-panel-shadow);
 }
@@ -183,8 +182,8 @@
 }
 
 .owner-app .owner-nav > a[aria-current="page"] {
-  border-color: #cfe3d5;
-  background: var(--mint);
+  border-color: var(--qp-action-border);
+  background: var(--qp-action-tint);
   color: var(--green-dark);
   font-weight: 700;
 }
@@ -208,10 +207,12 @@
 
 .owner-app .owner-secondary-link,
 .owner-app .all-services-link {
-  border: 1px solid var(--qp-control-border);
-  background: var(--paper);
+  border: 1px solid var(--qp-action-border);
+  background: var(--qp-action-tint);
   color: var(--green-dark);
 }
+
+.owner-app :is(.owner-secondary-link, .all-services-link):hover { background: var(--qp-action-hover); }
 
 .owner-app .owner-secondary-link,
 .owner-app .all-services-link {
@@ -409,12 +410,14 @@
 .owner-app .scanner-field select {
   min-height: 44px;
   border-color: var(--qp-control-border);
-  background: var(--paper);
+  border-radius: var(--qp-control-radius);
+  background: var(--qp-field);
+  box-shadow: var(--qp-field-shadow);
   font-size: 16px;
 }
 
 .owner-app .scanner-card {
-  border-color: var(--line) !important;
+  border-color: var(--qp-panel-border) !important;
   background: var(--qp-panel) !important;
   box-shadow: var(--qp-panel-shadow) !important;
 }
@@ -696,8 +699,8 @@ button.print-lane-summary:active { background: rgb(25 98 63 / 12%); }
 .pickup-display-content { width: min(1110px, calc(100% - 2 * var(--qp-gutter))); margin: 0 auto; padding-block: clamp(24px, 4vw, 46px); }
 .pickup-display h1 { font-size: clamp(26px, 5vw, 54px); font-weight: 700; letter-spacing: -.045em; }
 .pickup-display-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-top: 20px; }
-.pickup-display-grid section { min-width: 0; padding: clamp(14px, 3vw, 26px); border: 1px solid var(--line); border-radius: var(--qp-radius); background: var(--qp-panel); box-shadow: var(--qp-panel-shadow); }
-.pickup-display-grid section:first-child { background: var(--mint); }
+.pickup-display-grid section { min-width: 0; padding: clamp(14px, 3vw, 26px); border: 1px solid var(--qp-panel-border); border-radius: var(--qp-panel-radius); background: var(--qp-panel); box-shadow: var(--qp-panel-shadow); }
+.pickup-display-grid section:first-child { border-color: var(--qp-action-border); background: var(--qp-action-tint); }
 .pickup-display-grid h2 { margin-bottom: 12px; font-size: clamp(21px, 3vw, 34px); font-weight: 650; }
 .pickup-display-grid ul { padding: 0; margin: 0; list-style: none; }
 .pickup-display-grid ul { display: grid; gap: 8px; }
@@ -715,11 +718,7 @@ button.print-lane-summary:active { background: rgb(25 98 63 / 12%); }
 .owner-app .owner-page-heading { margin-bottom: 22px; }
 .owner-heading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .owner-app .owner-page-heading p { max-width: 66ch; font-size: 16px; }
-.owner-app .owner-metric-card,
-.owner-app .revenue-card,
-.owner-app .recent-orders-panel,
-.owner-app .orders-panel,
-.owner-app .scanner-card { border-radius: var(--qp-radius); }
+.owner-app :is(.revenue-card, .recent-orders-panel, .orders-panel, .scanner-card, .print-lane, .owner-settings-panel) { border-radius: var(--qp-panel-radius); }
 .owner-app :is(.owner-page-heading, .owner-metrics, .owner-next-step, .owner-settings-grid) {
   animation: qp-enter var(--qp-enter) var(--qp-ease) backwards;
 }
@@ -796,7 +795,7 @@ button.print-lane-summary:active { background: rgb(25 98 63 / 12%); }
   animation: qp-enter var(--qp-enter) var(--qp-ease) backwards;
 }
 .owner-app .scanner-video-wrap { border-radius: 10px; }
-.owner-loading { background: var(--qp-page); }
+.owner-loading { background: transparent; color: var(--qp-muted); }
 
 .owner-settings-grid {
   display: grid;

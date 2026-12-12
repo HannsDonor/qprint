@@ -22,7 +22,7 @@ export default function OwnerShell({ children, ownerName, shopName, shopActive, 
   active: typeof ownerNav[number]["key"];
 }) {
   return (
-    <main className="owner-app qp-page-art">
+    <main className="owner-app">
       <header className="qp-topbar owner-topbar">
         <QPrintBrand />
         <div className="owner-shop-context">

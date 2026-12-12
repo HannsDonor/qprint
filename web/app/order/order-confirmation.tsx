@@ -4,8 +4,10 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { Download } from "lucide-react";
+import { ArrowRight, Download, Link2 } from "lucide-react";
 import { expirySecondsLeft, formatExpiryCountdown } from "@/lib/expiry-countdown";
+import { orderTrackingPath } from "@/lib/order-tracking";
+import { useSavedOrderLinks } from "@/lib/saved-order-link";
 
 const SaveToGoogleDrive = dynamic(() => import("./save-to-google-drive"));
 const driveClientId = process.env.NEXT_PUBLIC_GOOGLE_DRIVE_CLIENT_ID?.trim();
@@ -14,12 +16,16 @@ export type OrderResult = {
   jobCode: string;
   qrToken: string;
   expiresAt: string;
+  trackingExpiresAt: string;
   priority?: boolean;
 };
 
 export default function OrderConfirmation({ order, files }: { order: OrderResult; files: File[] }) {
   const { jobCode, qrToken, expiresAt } = order;
   const [secondsLeft, setSecondsLeft] = useState(() => expirySecondsLeft(expiresAt));
+  const [copyMessage, setCopyMessage] = useState("");
+  const trackingPath = orderTrackingPath(jobCode, qrToken);
+  const saved = useSavedOrderLinks().some(({ path }) => path === trackingPath);
   const expired = secondsLeft === 0;
 
   useEffect(() => {
@@ -39,6 +45,15 @@ export default function OrderConfirmation({ order, files }: { order: OrderResult
     URL.revokeObjectURL(url);
   }
 
+  async function copyTrackingLink() {
+    try {
+      await navigator.clipboard.writeText(new URL(trackingPath, window.location.origin).href);
+      setCopyMessage("Tracking link copied.");
+    } catch {
+      setCopyMessage("Open Track this order to copy the link from your address bar.");
+    }
+  }
+
   return <>
     <div className="qr-preview-card">
       {!expired && <div className="qr-code-frame">
@@ -52,11 +67,16 @@ export default function OrderConfirmation({ order, files }: { order: OrderResult
         <div className={`document-countdown ${secondsLeft < 300 ? "urgent" : ""}`}>
           <span>QR expires in</span><strong>{formatExpiryCountdown(secondsLeft)}</strong>
         </div>
-        <button type="button" className="qr-download" onClick={downloadQRCode}>
-          <Download size={16} aria-hidden="true" /> Save QR code
-        </button>
       </>}
-      <Link className="flow-button" href={`/track#${new URLSearchParams({ jobCode, token: qrToken })}`}>Track this order</Link>
+      <Link className="continue-button qr-track-link" href={trackingPath}>
+        Track this order <ArrowRight size={17} aria-hidden="true" />
+      </Link>
+      {!expired && <button type="button" className="qr-download" onClick={downloadQRCode}>
+        <Download size={16} aria-hidden="true" /> Save QR code
+      </button>}
+      <button type="button" className="qr-download" onClick={() => void copyTrackingLink()}><Link2 size={16} aria-hidden="true" /> Copy tracking link</button>
+      {copyMessage && <p className="qr-reference-hint" role="status">{copyMessage}</p>}
+      {saved && <p className="qr-reference-hint">You can reopen this order from the home page.</p>}
     </div>
     {driveClientId && files.length > 0 && <SaveToGoogleDrive clientId={driveClientId} files={files} />}
   </>;

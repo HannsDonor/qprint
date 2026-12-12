@@ -2,7 +2,6 @@
 .register-page {
   min-height: 100vh;
   padding-bottom: 44px;
-  background: var(--qp-page);
   color: var(--ink);
 }
 
@@ -36,8 +35,8 @@
 
 .login-card,
 .register-card {
-  border: 1px solid var(--line);
-  border-radius: var(--qp-radius);
+  border: 1px solid var(--qp-panel-border);
+  border-radius: var(--qp-panel-radius);
   background: var(--qp-panel);
   box-shadow: var(--qp-panel-shadow);
   padding: clamp(20px, 4vw, 38px);
@@ -103,7 +102,8 @@
   padding: 10px 12px;
   border: 1px solid var(--qp-control-border);
   border-radius: var(--qp-control-radius);
-  background: var(--qp-surface);
+  background: var(--qp-field);
+  box-shadow: var(--qp-field-shadow);
   color: var(--ink);
   font: inherit;
   font-size: 16px;

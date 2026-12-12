@@ -17,11 +17,11 @@
   max-height: calc(100dvh - 40px);
   overflow: auto;
   padding: 0;
-  border: 1px solid #84a994;
-  border-radius: 16px;
-  background: var(--qp-surface);
+  border: 1px solid var(--qp-panel-border);
+  border-radius: var(--qp-panel-radius);
+  background: var(--qp-panel), var(--paper);
   color: var(--ink);
-  box-shadow: 0 6px 0 #113b2b, 0 22px 60px rgb(15 40 29 / 34%);
+  box-shadow: var(--qp-panel-shadow);
 }
 
 .owner-daily-summary[open] {
@@ -29,7 +29,7 @@
 }
 
 .owner-daily-summary::backdrop {
-  background: rgb(19 36 28 / 55%);
+  background: var(--qp-backdrop);
   animation: qp-fade 220ms ease-out both;
 }
 

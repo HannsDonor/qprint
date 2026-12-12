@@ -6,7 +6,7 @@ import "../register.css";
 
 export default function LoginPage() {
   return (
-    <main className="login-page qp-page-art">
+    <main className="login-page">
       <header className="qp-topbar">
         <QPrintBrand />
         <Link href="/" className="qp-nav-action">

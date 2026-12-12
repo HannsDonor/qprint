@@ -42,9 +42,9 @@ export function trackingExpiry(order: Pick<PickupOrder, "paid_at" | "created_at"
   return new Date((order.paid_at ?? order.created_at).getTime() + trackingLifetimeMs);
 }
 
-export function newPickupDetails() {
-  const jobCode = `QP-${randomBytes(5).toString("hex").toUpperCase()}`;
-  const qrToken = randomBytes(32).toString("base64url");
+export function newPickupDetails(reference?: { jobCode: string; qrToken: string }) {
+  const jobCode = reference?.jobCode.toUpperCase() ?? `QP-${randomBytes(5).toString("hex").toUpperCase()}`;
+  const qrToken = reference?.qrToken ?? randomBytes(32).toString("base64url");
   return { jobCode, qrToken, qrTokenHash: createHash("sha256").update(qrToken).digest("hex") };
 }
 

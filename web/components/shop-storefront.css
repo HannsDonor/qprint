@@ -11,29 +11,14 @@
   color: var(--storefront-hero);
   overflow-wrap: anywhere;
 }
-.storefront-topbar,
 .storefront-content { width: min(1080px, calc(100% - clamp(28px, 6cqi, 64px))); margin-inline: auto; }
-.storefront-topbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  min-height: 58px;
+.storefront-topbar.qp-topbar {
+  width: min(1240px, calc(100% - clamp(24px, 6cqi, 64px)));
+  color: var(--ink);
 }
-.storefront-return {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 44px;
-  font-size: 14px;
-  font-weight: 650;
-}
-.storefront-return svg { flex: none; }
-a.storefront-return:hover { text-decoration: underline; text-underline-offset: 3px; }
-.storefront .storefront-platform { min-height: 44px; gap: 5px; font-size: 16px; letter-spacing: -.03em; }
-.storefront-platform .qprint-brand-mark { width: 24px; }
 .storefront :is(a, summary):focus-visible { outline: 2px solid var(--storefront-hero); outline-offset: 3px; }
 .storefront-content { padding-block: 8px 36px; }
+.storefront-topbar + .storefront-content { padding-top: clamp(16px, 3cqi, 32px); }
 .storefront-public { min-height: 100dvh; display: flex; }
 .storefront-hero {
   display: grid;
@@ -85,7 +70,7 @@ a.storefront-return:hover { text-decoration: underline; text-underline-offset: 3
   min-height: 48px;
   padding: 10px 16px;
   border: 1px solid #ffffff80;
-  border-radius: 10px;
+  border-radius: var(--qp-control-radius);
   background: var(--storefront-accent);
   color: var(--storefront-action-ink);
   font-weight: 680;
@@ -129,8 +114,9 @@ a.storefront-order:hover { box-shadow: 0 0 0 2px #ffffff96; }
   min-width: 0;
   padding: clamp(15px, 3cqi, 28px);
   border: 1px solid var(--storefront-line);
-  border-radius: 16px;
+  border-radius: var(--qp-radius);
   background: white;
+  box-shadow: var(--qp-card-shadow);
 }
 .storefront-panel :is(h2, h3) { margin-bottom: 10px; font-size: clamp(1.16rem, 3.1cqi, 1.45rem); font-weight: 700; letter-spacing: -.02em; }
 .storefront-muted, .storefront-panel p { color: #4a5b56; }
@@ -165,6 +151,10 @@ a.storefront-order:hover { box-shadow: 0 0 0 2px #ffffff96; }
 }
 
 @container storefront (max-width: 380px) {
+  .storefront-topbar.qp-topbar { gap: 6px; padding-inline: 8px; }
+  .storefront-topbar .qprint-brand { font-size: 18px; gap: 5px; }
+  .storefront-topbar .qprint-brand-mark { width: 26px; }
+  .storefront-topbar .qp-nav-action { padding-inline: 8px; }
   .storefront-hero-copy { padding: 17px; }
   .storefront-order { width: 100%; }
 }

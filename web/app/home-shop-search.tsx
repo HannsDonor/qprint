@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, MapPin, Printer, Search } from "lucide-react";
 import { printColorLabels, type PrintColor } from "@/lib/print-colors";
 import { nextOpeningMessage } from "@/lib/shop-hours";
 import { storefrontPath } from "@/lib/shop-storefront";
-import HomeShopDialog from "./home-shop-dialog";
+import HomeShopDialog, { loadHomeShop } from "./home-shop-dialog";
 
 type ShopSummary = {
   id: number;
@@ -21,13 +21,16 @@ const exampleIntervalMs = 10_000;
 
 export default function HomeShopSearch({ shops, exampleNames }: { shops: ShopSummary[]; exampleNames: string[] }) {
   const [query, setQuery] = useState("");
-  const [selectedShop, setSelectedShop] = useState<ShopSummary | null>(null);
+  const [selection, setSelection] = useState<{ shop: ShopSummary; load: ReturnType<typeof loadHomeShop> } | null>(null);
+  const firstCard = useRef<HTMLAnchorElement>(null);
+  const warmedFirstShop = useRef(false);
   const [focused, setFocused] = useState(false);
   const [exampleIndex, setExampleIndex] = useState(0);
   const exampleCount = exampleNames.length;
   const exampleName = exampleNames[exampleIndex] ?? exampleNames[0];
   const search = query.trim().toLowerCase();
   const matches = shops.filter((shop) => `${shop.name} ${shop.address}`.toLowerCase().includes(search));
+  const firstShopId = matches[0]?.id;
 
   useEffect(() => {
     if (query || focused || exampleCount < 2) return;
@@ -35,9 +38,21 @@ export default function HomeShopSearch({ shops, exampleNames }: { shops: ShopSum
     return () => window.clearInterval(timer);
   }, [query, focused, exampleCount]);
 
+  useEffect(() => {
+    if (firstShopId === undefined || !firstCard.current || warmedFirstShop.current) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting) return;
+      warmedFirstShop.current = true;
+      observer.disconnect();
+      loadHomeShop(firstShopId);
+    }, { rootMargin: "120px 0px" });
+    observer.observe(firstCard.current);
+    return () => observer.disconnect();
+  }, [firstShopId]);
+
   useLayoutEffect(() => {
     // Next.js can keep the home page mounted while another page is visible.
-    return () => setSelectedShop(null);
+    return () => setSelection(null);
   }, []);
 
   return <>
@@ -51,10 +66,11 @@ export default function HomeShopSearch({ shops, exampleNames }: { shops: ShopSum
     <div id="home-shop-results">
       {matches.length ? <ul className="home-shop-results" aria-label={search ? "Matching print shops" : "Print shops"} role="list">
         {matches.map((shop) => <li key={shop.id}>
-          <Link className="home-shop-card" href={storefrontPath(shop.id)} aria-label={`View shop: ${shop.name}`}
+          <Link className="home-shop-card" ref={shop.id === firstShopId ? firstCard : undefined} href={storefrontPath(shop.id)} aria-label={`View shop: ${shop.name}`}
+            onPointerEnter={() => loadHomeShop(shop.id)} onFocus={() => loadHomeShop(shop.id)}
             aria-describedby={shop.rates.length ? `shop-location-${shop.id} shop-rates-${shop.id}` : `shop-location-${shop.id}`} prefetch={false} onNavigate={(event) => {
               event.preventDefault();
-              setSelectedShop(shop);
+              setSelection({ shop, load: loadHomeShop(shop.id) });
             }}>
             <div className="home-shop-info">
               <span className="home-shop-mark"><Printer size={21} aria-hidden="true" /></span>
@@ -77,7 +93,7 @@ export default function HomeShopSearch({ shops, exampleNames }: { shops: ShopSum
         </li>)}
       </ul> : <p className="home-shop-message" role="status">{shops.length ? "No shops match your search." : "No print shops are listed yet."}</p>}
     </div>
-    {selectedShop && <HomeShopDialog key={selectedShop.id} shopId={selectedShop.id} name={selectedShop.name}
-      onClose={() => setSelectedShop(null)} />}
+    {selection && <HomeShopDialog key={selection.shop.id} load={selection.load} name={selection.shop.name} address={selection.shop.address}
+      onClose={() => setSelection(null)} />}
   </>;
 }

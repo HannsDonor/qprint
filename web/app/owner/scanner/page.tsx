@@ -18,7 +18,7 @@ async function ScannerContent() {
       <Scanner initialQueue={queue} />
     </div>
   );
-  if (owner.counterOnly) return <main className="owner-app counter-only qp-page-art">
+  if (owner.counterOnly) return <main className="owner-app counter-only">
     <header className="qp-topbar owner-topbar">
       <QPrintBrand />
       <div className="owner-shop-context">

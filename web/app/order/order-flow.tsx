@@ -10,6 +10,9 @@ import { countPrintSheets, planPaperRuns } from "@/lib/paper-runs";
 import { estimateShopPrintTotal, printerSupportsEstimate } from "@/lib/print-estimate";
 import type { BackupFileChoices, BackupFileSettings, DriveBackupInput, RestoredDriveOrder } from "@/lib/google-drive";
 import type { PrintShop } from "@/lib/print-shops";
+import { paymentDeadline, trackingLifetimeMs } from "@/lib/order-retention";
+import { createOrderReference, orderTrackingPath } from "@/lib/order-tracking";
+import { removeOrderLink, saveOrderLink } from "@/lib/saved-order-link";
 import type { OrderResult } from "./order-confirmation";
 import GoogleOrderBackup from "./google-order-backup";
 import OrderSelect from "./order-select";
@@ -30,6 +33,7 @@ type UploadEntry = { id: string; source: File } & (
   { status: "pending"; extension: string; savedSettings?: BackupFileSettings } | { status: "ready"; item: DocumentItem } | { status: "failed"; error: string }
 );
 type PageOverrides = Record<string, Record<number, PrintColor>>;
+type OrderSubmission = { form: FormData; trackingPath: string; saved: boolean };
 const printModes = ["automatic", ...printColors] as const;
 const commonPaperSizes = ["A4", "Short", "Long", "Letter", "Legal"];
 const paperOptions = [
@@ -81,6 +85,8 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
   const [priority, setPriority] = useState(false);
   const [shops, setShops] = useState<PrintShop[] | null>();
   const [orderResult, setOrderResult] = useState<OrderResult | null>(null);
+  const [rememberOrder, setRememberOrder] = useState(true);
+  const [submission, setSubmission] = useState<OrderSubmission | null>(null);
   const [backupOrder, setBackupOrder] = useState<DriveBackupInput | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -280,29 +286,59 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
   }
 
   async function createOrder() {
-    if (submittingOrder.current || checkingColors || !validPageSelection || !validCopies || (priority && !priorityAvailable)) return;
+    if (submittingOrder.current || (!submission && (checkingColors || !validPageSelection || !validCopies || (priority && !priorityAvailable)))) return;
     submittingOrder.current = true;
     setError("");
     setIsSubmitting(true);
     void import("./order-confirmation").catch(() => undefined);
     try {
-      const form = new FormData();
-      form.set("paperSize", paper);
-      form.set("colorMode", orderColor);
-      form.set("copies", String(copies));
-      form.set("orientation", filePlans[0].orientation);
-      form.set("printType", priority ? "priority" : "standard");
-      form.set("pageRanges", JSON.stringify(files.map((document) => document.pageRanges)));
-      form.set("fileSettings", JSON.stringify(filePlans.map(({ copies, orientation }) => ({ copies, orientation }))));
-      if (paperRuns.length > 1) form.set("pagePapers", JSON.stringify(pagePapers));
-      if (orderColor === "mixed") form.set("colorPages", JSON.stringify(colorPlan));
-      for (const document of files) form.append("documents", document.file, document.file.name);
-      const response = await fetch("/api/orders", { method: "POST", body: form });
+      let attempt = submission;
+      if (!attempt) {
+        const reference = createOrderReference();
+        const trackingPath = orderTrackingPath(reference.jobCode, reference.qrToken);
+        const form = new FormData();
+        form.set("orderReference", JSON.stringify(reference));
+        form.set("paperSize", paper);
+        form.set("colorMode", orderColor);
+        form.set("copies", String(copies));
+        form.set("orientation", filePlans[0].orientation);
+        form.set("printType", priority ? "priority" : "standard");
+        form.set("pageRanges", JSON.stringify(files.map((document) => document.pageRanges)));
+        form.set("fileSettings", JSON.stringify(filePlans.map(({ copies, orientation }) => ({ copies, orientation }))));
+        if (paperRuns.length > 1) form.set("pagePapers", JSON.stringify(pagePapers));
+        if (orderColor === "mixed") form.set("colorPages", JSON.stringify(colorPlan));
+        for (const document of files) form.append("documents", document.file, document.file.name);
+
+        let saved = false;
+        if (rememberOrder) {
+          try {
+            saveOrderLink(trackingPath, new Date(paymentDeadline(new Date()).getTime() + trackingLifetimeMs).toISOString(), { pending: true });
+            saved = true;
+          } catch { /* Checkout still works when the browser blocks storage. */ }
+        }
+        attempt = { form, trackingPath, saved };
+        setSubmission(attempt);
+      }
+      const response = await fetch("/api/orders", { method: "POST", body: attempt.form });
       const body = await response.json().catch(() => null);
-      if (response.status === 413) throw new Error(body?.error ?? "This upload is too large. Use smaller PDFs or split them into separate orders.");
-      if (!body) throw new Error("QPrint couldn’t confirm your order. Check that the site is available before trying again.");
-      if (!response.ok) throw new Error(body.error ?? "Could not create the order.");
+      if ([400, 403, 409, 413].includes(response.status)) {
+        if (attempt.saved) {
+          try { removeOrderLink(attempt.trackingPath); } catch { /* The browser may have cleared storage. */ }
+        }
+        setSubmission(null);
+        return setError(body?.error ?? (response.status === 413 ? "This upload is too large. Split the files into separate orders." : "Could not create the order."));
+      }
+      if (!response.ok || !body?.jobCode || !body.qrToken) throw new Error();
       const created = body as OrderResult;
+      if (attempt.saved) {
+        try { saveOrderLink(attempt.trackingPath, created.trackingExpiresAt, { onlyIfSaved: true }); }
+        catch { /* The saved order can also refresh when opened from Home. */ }
+      }
+      setSubmission(null);
+      if (body.status !== "awaiting_payment" || !created.expiresAt) {
+        window.location.assign(orderTrackingPath(created.jobCode, created.qrToken));
+        return;
+      }
       if (driveClientId) setBackupOrder({
         jobCode: created.jobCode, qrToken: created.qrToken, expiresAt: created.expiresAt,
         settings: { paper: paperChoice, orientation: orientationChoice, copies, mode: printMode },
@@ -313,8 +349,8 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
       moveFocus.current = true;
       setOrderResult(created);
       setError("");
-    } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Could not create the order.");
+    } catch {
+      setError("QPrint couldn’t confirm your order. Retry to check the same submission.");
     } finally {
       submittingOrder.current = false;
       setIsSubmitting(false);
@@ -570,7 +606,7 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
               <div><strong>{selectedPageCount} selected {selectedPageCount === 1 ? "page" : "pages"} · {counts.black_white + counts.colored} sheets</strong></div>
             </div>
             {colorStatus}
-            <fieldset className="order-processing" disabled={isSubmitting}>
+            <fieldset className="order-processing" disabled={isSubmitting || !!submission}>
               <legend>Print speed</legend>
               <label><input type="radio" name="print-speed" checked={!priority} onChange={() => setPriority(false)} />
                 <span><strong>Standard</strong><small>Joins the regular queue.</small></span>
@@ -584,6 +620,10 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
             </fieldset>
             {validCopies && !checkingColors && <PrintEstimates shops={shops} runs={paperEstimates} preferredShopId={shopId} priority={priority} />}
             <PrintPreview files={files} paper={pagePapers} orientation={layoutByPage} />
+            <label className="remember-order-choice">
+              <input type="checkbox" checked={rememberOrder} disabled={!!submission} onChange={(event) => setRememberOrder(event.target.checked)} />
+              <span><strong>Remember this order in this browser</strong><small>Reopen your QR and tracking if you leave QPrint.</small></span>
+            </label>
           </>}
 
           {orderResult && <>
@@ -597,15 +637,15 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
 
           {error && <p className="inline-error" role="alert">{error}</p>}
           <div className="wizard-actions">
-            {reviewing && !orderResult && <button type="button" className="flow-button back-button" disabled={isSubmitting} onClick={() => goToReview(false)}><ArrowLeft size={16} aria-hidden="true" /> Back to settings</button>}
+            {reviewing && !orderResult && !submission && <button type="button" className="flow-button back-button" disabled={isSubmitting} onClick={() => goToReview(false)}><ArrowLeft size={16} aria-hidden="true" /> Back to settings</button>}
             {!reviewing && <button type="button" className="continue-button" disabled={isReading || !files.length} onClick={reviewOrder}>
               Review files <ArrowRight size={17} aria-hidden="true" />
             </button>}
-            {reviewing && !orderResult && <button type="button" className="continue-button" disabled={isSubmitting || checkingColors || !validPageSelection || !validCopies || (priority && !priorityAvailable)} onClick={createOrder}>
-              {isSubmitting ? <><LoaderCircle className="motion-safe:animate-spin" size={18} aria-hidden="true" /> Creating your QR…</> : <>Get QR code <ArrowRight size={17} aria-hidden="true" /></>}
+            {reviewing && !orderResult && <button type="button" className="continue-button" disabled={isSubmitting || (!submission && (checkingColors || !validPageSelection || !validCopies || (priority && !priorityAvailable)))} onClick={createOrder}>
+              {isSubmitting ? <><LoaderCircle className="motion-safe:animate-spin" size={18} aria-hidden="true" /> Creating your QR…</> : <>{submission ? "Retry getting your QR" : "Get QR code"} <ArrowRight size={17} aria-hidden="true" /></>}
             </button>}
             <span className="sr-only" role="status">{isSubmitting ? "Creating your QR code." : ""}</span>
-            {orderResult && <button type="button" className="continue-button" onClick={startOver}>Print more files <ArrowRight size={17} aria-hidden="true" /></button>}
+            {orderResult && <button type="button" className="flow-button" onClick={startOver}>Print more files <ArrowRight size={17} aria-hidden="true" /></button>}
           </div>
         </section>
 

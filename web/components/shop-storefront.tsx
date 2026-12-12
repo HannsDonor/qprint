@@ -33,9 +33,9 @@ export default function ShopStorefront({ shop, settings, logo, cover, preview = 
   const findShops = <><ArrowLeft size={16} aria-hidden="true" /> Find shops</>;
 
   return <div className="storefront" style={style}>
-    {!embedded && <header className="storefront-topbar">
-      {preview ? <span className="storefront-return">{findShops}</span> : <Link className="storefront-return" href="/#find-a-shop">{findShops}</Link>}
-      <QPrintBrand className="storefront-platform" preview={preview} />
+    {!embedded && <header className="qp-topbar storefront-topbar">
+      <QPrintBrand preview={preview} />
+      {preview ? <span className="qp-nav-action">{findShops}</span> : <Link className="qp-nav-action" href="/#find-a-shop">{findShops}</Link>}
     </header>}
     <div className="storefront-content">
       <section className="storefront-hero" data-layout={settings.layout}>

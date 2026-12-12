@@ -39,7 +39,7 @@ async function PairPrinter({ searchParams }: { searchParams: Promise<{ ticket?: 
 }
 
 export default function PairPrinterPage({ searchParams }: { searchParams: Promise<{ ticket?: string | string[] }> }) {
-  return <main className="login-page qp-page-art">
+  return <main className="login-page">
     <header className="qp-topbar"><QPrintBrand /></header>
     <Suspense fallback={<p className="owner-loading">Loading printer approval.</p>}>
       <PairPrinter searchParams={searchParams} />

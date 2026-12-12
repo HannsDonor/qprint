@@ -1,12 +1,13 @@
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { PDFDocument } from "pdf-lib";
+import type { Pool } from "mysql2/promise";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { cleanupExpiredDocuments } from "@/lib/document-cleanup";
 import { deleteOrderDocument, saveOrderDocument } from "@/lib/document-storage";
 import { paymentDeadline } from "@/lib/order-retention";
-import { newPickupDetails } from "@/lib/pickup-order";
+import { findOrderByPickup, newPickupDetails, readTrackingLink, trackingExpiry } from "@/lib/pickup-order";
 import { colorRanges, pageNumbers, printColors, type PrintRange } from "@/lib/print-colors";
 import { appendPrintPages, bytesPerMB, maxAutomaticPdfBytes, maxOrderFiles, maxOrderUploadMB, maxPdfFileMB, printPaperSizes } from "@/lib/print-pdf";
 import { planPaperRuns, type PaperRun, type RunSettings } from "@/lib/paper-runs";
@@ -40,6 +41,21 @@ function selectedPageTotal(ranges: PageRange[], pageCount: number) {
   return ranges.reduce((total, range) => total + range.end - range.start + 1, 0);
 }
 
+async function recoverSubmission(connection: Pick<Pool, "query">, reference: NonNullable<ReturnType<typeof readTrackingLink>>) {
+  const order = await findOrderByPickup(connection, reference);
+  if (!order) return null;
+  const trackingExpiresAt = trackingExpiry(order);
+  if (trackingExpiresAt.getTime() <= Date.now()) {
+    return NextResponse.json({ error: "This submission has expired. Start a new print order." }, { status: 409 });
+  }
+  const status = order.status === "awaiting_payment" && order.expires_at && order.expires_at.getTime() <= Date.now() ? "expired" : order.status;
+  return NextResponse.json({
+    jobCode: order.job_code, qrToken: reference.qrToken, status,
+    priority: order.print_type === "priority", expiresAt: order.expires_at?.toISOString() ?? null,
+    trackingExpiresAt: trackingExpiresAt.toISOString(),
+  }, { headers: { "Cache-Control": "private, no-store" } });
+}
+
 export async function POST(request: Request) {
   await cleanupExpiredDocuments().catch((error: unknown) => console.error("Could not clean up expired documents before order creation", error));
   const origin = request.headers.get("origin");
@@ -62,6 +78,20 @@ export async function POST(request: Request) {
     formData = await request.formData();
   } catch {
     return NextResponse.json({ error: "Could not read the uploaded files." }, { status: 400 });
+  }
+
+  let reference: ReturnType<typeof readTrackingLink> = null;
+  if (formData.has("orderReference")) {
+    try { reference = readTrackingLink(JSON.parse(String(formData.get("orderReference")))); }
+    catch { /* Invalid order reference. */ }
+    if (!reference) return NextResponse.json({ error: "The order reference is invalid." }, { status: 400 });
+    try {
+      const recovered = await recoverSubmission(db, reference);
+      if (recovered) return recovered;
+    } catch (error) {
+      console.error("Could not check the previous QPrint submission", error);
+      return NextResponse.json({ error: "Could not check your order. Try again shortly." }, { status: 503 });
+    }
   }
 
   const paperSize = String(formData.get("paperSize") ?? "");
@@ -171,6 +201,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Could not connect to the QPrint database." }, { status: 503 });
   }
   const writtenPaths: string[] = [];
+  let orderInserted = false;
   let committing = false;
   try {
     await connection.beginTransaction();
@@ -179,13 +210,15 @@ export async function POST(request: Request) {
     const coloredPages = documents.reduce((sum, document) => sum + document.colorPages, 0);
     const savedColorMode = coloredPages === 0 ? "black_white" : coloredPages === selectedPages ? "colored" : "mixed";
 
-    const { jobCode, qrToken, qrTokenHash } = newPickupDetails();
-    const expiresAt = paymentDeadline(new Date());
+    const { jobCode, qrToken, qrTokenHash } = newPickupDetails(reference ?? undefined);
+    const createdAt = new Date();
+    const expiresAt = paymentDeadline(createdAt);
 
     const [jobResult] = await connection.execute<import("mysql2").ResultSetHeader>(`INSERT INTO print_jobs
       (job_code, customer_id, shop_id, status, print_type, qr_token_hash, expires_at)
       VALUES (?, NULL, NULL, 'awaiting_payment', ?, ?, ?)`, [jobCode, printType, qrTokenHash, expiresAt]);
     const jobId = jobResult.insertId;
+    orderInserted = true;
 
     for (const document of documents) {
       document.path = await saveOrderDocument(document.storedName, document.bytes);
@@ -214,11 +247,22 @@ export async function POST(request: Request) {
       status: "awaiting_payment",
       priority: printType === "priority",
       expiresAt: expiresAt.toISOString(),
+      trackingExpiresAt: trackingExpiry({ paid_at: null, created_at: createdAt }).toISOString(),
       documents: documents.map((document, index) => ({ name: document.file.name, pages: document.selectedPages, colorPages: document.colorPages, ...fileSettings[index] })),
       settings: { paperSize: firstPaper, paperSizes: paperRuns.length > 1 ? [...new Set(paperRuns.map((run) => run.paper))] : [firstPaper], colorMode: savedColorMode, ...firstSettings },
-    }, { status: 201 });
+    }, { status: 201, headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     await connection.rollback().catch((rollbackError: unknown) => console.error("Could not roll back QPrint order", rollbackError));
+    if (reference && !orderInserted && (error as { code?: string }).code === "ER_DUP_ENTRY") {
+      try {
+        const recovered = await recoverSubmission(connection, reference);
+        if (recovered) return recovered;
+        return NextResponse.json({ error: "Could not reserve that order reference. Try again to get a new one." }, { status: 409 });
+      } catch (lookupError) {
+        console.error("Could not recover the concurrent QPrint submission", lookupError);
+        return NextResponse.json({ error: "Could not check your order. Try again shortly." }, { status: 503 });
+      }
+    }
     // A lost commit response may mean the order was saved. Keep its files in that case.
     if (!committing) await Promise.all(writtenPaths.map((filePath) => deleteOrderDocument(filePath).catch((cleanupError: unknown) => {
       console.error("Could not remove an uncommitted order document", cleanupError);

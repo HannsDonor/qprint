@@ -22,9 +22,10 @@
   min-width: 0;
   min-height: 44px;
   border: 1px solid var(--qp-control-border);
-  border-radius: 0.375rem;
+  border-radius: var(--qp-control-radius);
   padding: 0.4rem;
-  background: var(--paper);
+  background: var(--qp-field);
+  box-shadow: var(--qp-field-shadow);
   color: var(--ink);
   font-size: 16px;
 }
