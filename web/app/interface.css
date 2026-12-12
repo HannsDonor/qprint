@@ -1,56 +1,89 @@
-.qp-glass-theme {
-  --qp-glass-control: color-mix(in srgb, var(--palette-blue) 72%, var(--palette-slate));
-  --qp-glass-divider: color-mix(in srgb, var(--mint-accent) 16%, transparent);
-  --qp-glass-mint: color-mix(in srgb, var(--mint-50) 62%, var(--palette-seashell));
-  --qp-glass-rim: #ffffffe6;
-  --qp-glass-reflection: inset 0 1px #ffffffd9, inset 0 -1px #ffffff37;
-  --qp-glass-wash: linear-gradient(145deg, #ffffff40, #ffffff0d 54%, color-mix(in srgb, var(--mint-100) 18%, transparent));
-  --qp-glass-panel: var(--qp-glass-wash), color-mix(in srgb, var(--qp-glass-mint) 12%, transparent);
-  --qp-glass-green-panel:
-    radial-gradient(ellipse at 95% 3%, color-mix(in srgb, var(--palette-aquamarine) 19%, transparent), transparent 72%),
-    linear-gradient(145deg, #ffffff23, transparent 64%),
-    color-mix(in srgb, var(--mint-ink) 87%, var(--mint-50));
-  --qp-glass-action-fill: color-mix(in srgb, var(--palette-lime) 68%, transparent);
-  --qp-glass-action-hover: color-mix(in srgb, var(--palette-lime) 82%, transparent);
-  --qp-glass-action-border: color-mix(in srgb, var(--palette-olive) 68%, var(--palette-slate));
-  --qp-glass-action-depth: color-mix(in srgb, var(--palette-olive) 54%, var(--palette-slate));
-  --qp-glass-action-shine: #ffffff48;
-}
-
-.qp-glass-canvas {
-  --qp-glass-grid-size: clamp(28px, 5vw, 42px);
-  --qp-glass-backdrop:
-    radial-gradient(ellipse at top right, color-mix(in srgb, var(--mint-200) 28%, transparent), transparent 48%),
-    radial-gradient(ellipse at bottom left, color-mix(in srgb, var(--mint-100) 28%, transparent), transparent 44%),
-    #fff;
-  position: relative;
-  isolation: isolate;
-  flex: 1;
-  min-height: 100vh;
-  color-scheme: light;
-  background: var(--qp-glass-backdrop);
-}
-
-.qp-glass-canvas::before {
-  content: "";
-  position: fixed;
-  z-index: -1;
-  inset: 0;
-  pointer-events: none;
-  background-image:
-    radial-gradient(circle at center, color-mix(in srgb, var(--mint-accent) 27%, transparent) 1px, transparent 1.7px),
-    linear-gradient(to right, color-mix(in srgb, var(--mint-accent) 14%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, var(--mint-accent) 14%, transparent) 1px, transparent 1px);
-  background-size: var(--qp-glass-grid-size) var(--qp-glass-grid-size);
-  background-position: calc(.5px - var(--qp-glass-grid-size) / 2) calc(.5px - var(--qp-glass-grid-size) / 2), 0 0, 0 0;
-  mask-image: linear-gradient(#000, #0008);
-}
-
 :root {
-  --qp-radius: 12px;
+  --qp-radius: 20px;
+  --qp-control-radius: 13px;
+  --qp-bar-radius: 24px;
+  --qp-gutter: 32px;
+  --qp-page: linear-gradient(180deg, #e5f8ed, #f4fbf7 27rem, #fff 47rem);
+  --qp-bar: linear-gradient(150deg, rgb(255 255 255 / 94%), rgb(249 253 250 / 86%));
+  --qp-panel: linear-gradient(155deg, rgb(255 255 255 / 97%), rgb(248 252 249 / 95%));
+  --qp-bar-shadow: 0 8px 26px rgb(27 78 54 / 7%), inset 0 1px 0 #fff;
+  --qp-panel-shadow: 0 12px 36px rgb(27 78 54 / 7%), inset 0 1px 0 #fff;
+  --qp-heading-size: clamp(30px, 4vw, 42px);
   --qp-fast: 160ms;
   --qp-enter: 260ms;
   --qp-ease: cubic-bezier(.2, .75, .25, 1);
+}
+
+body { background: var(--qp-page); }
+
+.qp-page-art {
+  position: relative;
+  isolation: isolate;
+}
+
+.qp-page-art::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
+  height: clamp(260px, 44vw, 560px);
+  background: url("/qprint-home-background.webp") center / cover no-repeat;
+  mask-image: linear-gradient(transparent, #000 25%, #000 54%, transparent);
+  opacity: var(--qp-art-opacity, .33);
+  pointer-events: none;
+}
+
+.qp-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: min(1240px, calc(100% - 2 * var(--qp-gutter)));
+  margin: clamp(10px, 1.6vw, 20px) auto 0;
+  padding: 9px 12px 9px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--qp-bar-radius);
+  background: var(--qp-bar);
+  box-shadow: var(--qp-bar-shadow);
+}
+
+.qp-nav-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 6px 13px;
+  border: 1px solid #cfe3d5;
+  border-radius: var(--qp-control-radius);
+  background: #e8f5ec;
+  color: var(--green-dark);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.25;
+  text-align: center;
+  transition: background-color var(--qp-fast);
+}
+
+.qp-nav-action svg { flex: none; }
+:is(a, button:enabled).qp-nav-action:hover { background: #dcefe2; }
+button.qp-nav-action:enabled { cursor: pointer; }
+
+@media (max-width: 850px) {
+  :root { --qp-gutter: 18px; }
+}
+
+@media (max-width: 620px) {
+  :root { --qp-bar-radius: 20px; }
+  .qp-topbar { padding: 8px 10px 8px 12px; }
+  .qp-page-art::before {
+    height: 220px;
+    background-image: url("/qprint-home-background-mobile.webp");
+  }
+}
+
+@media (max-width: 375px) {
+  :root { --qp-gutter: 12px; }
 }
 
 @keyframes qp-enter {

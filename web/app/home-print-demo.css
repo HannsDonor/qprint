@@ -1,0 +1,314 @@
+.home-print-demo {
+  width: min(100%, 552px);
+  margin-inline: auto;
+  container-type: inline-size;
+}
+
+.home-print-scene {
+  --printer-width: min(42cqi, 218px);
+  --paper-width: calc(var(--printer-width) * .51);
+  --paper-height: calc(var(--paper-width) * 297 / 210);
+  --intake-y: calc(var(--printer-width) * .328);
+  --output-y: calc(var(--printer-width) * .742);
+  position: relative;
+  height: calc(var(--printer-width) * 1.63 + 6px);
+  isolation: isolate;
+}
+
+.home-printer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.home-printer > span:not(.home-printer-page) {
+  position: absolute;
+  inset-inline: 0;
+  margin-inline: auto;
+}
+
+.home-printer-shadow {
+  top: calc(var(--printer-width) * .82);
+  width: min(90%, calc(var(--printer-width) * 1.31));
+  height: calc(var(--printer-width) * .157);
+  background:
+    radial-gradient(ellipse closest-side at 50% 40%, rgb(28 66 45 / 27%), transparent 92%),
+    radial-gradient(ellipse closest-side, rgb(36 76 51 / 16%), transparent);
+}
+
+.home-printer-base {
+  top: calc(var(--printer-width) * .821);
+  width: calc(var(--printer-width) * .95);
+  height: calc(var(--printer-width) * .080);
+  border: 1px solid #25453a;
+  border-radius: 0 0 3.5% 3.5% / 0 0 44% 44%;
+  background: #3f5a50;
+  box-shadow: inset 0 -2px 0 #30483f, 0 2px 2px rgb(22 56 37 / 18%);
+}
+
+.home-printer-housing {
+  z-index: 1;
+  top: calc(var(--printer-width) * .568);
+  width: var(--printer-width);
+  height: calc(var(--printer-width) * .297);
+  border: 1px solid #adb9ae;
+  border-radius: 3% 3% 4% 4% / 12% 12% 16% 16%;
+  background: linear-gradient(90deg, #e5e6df 0 82%, #d8dfd6);
+  box-shadow: inset 0 -3px 0 #cdd6cb, 0 2px 4px rgb(38 71 50 / 14%);
+}
+
+.home-printer-lid {
+  z-index: 2;
+  top: calc(var(--printer-width) * .178);
+  width: var(--printer-width);
+  height: calc(var(--printer-width) * .438);
+  transform: perspective(var(--printer-width)) rotateX(26deg);
+  transform-origin: center bottom;
+  border: 1px solid #b9c4b9;
+  border-radius: 4% 4% 3% 3% / 8% 8% 7% 7%;
+  background: #f3f2ea;
+  box-shadow: 0 2px 0 #c2ccc0;
+}
+
+.home-printer-lid::before {
+  content: "";
+  position: absolute;
+  inset: 15% 6% 9%;
+  border: 1px solid rgb(98 124 104 / 25%);
+  border-radius: inherit;
+  background: #f7f6ef;
+}
+
+.home-printer-slot {
+  z-index: 3;
+  top: calc(var(--printer-width) * .708);
+  width: calc(var(--printer-width) * .69);
+  height: calc(var(--printer-width) * .117);
+  border: 1px solid #97ab9c;
+  border-radius: clamp(2px, .8cqi, 5px);
+  background: linear-gradient(#1d2b27 0 60%, #4b5b54 61% 85%, #6b7d71 86%);
+  box-shadow: inset 0 2px 2px #18241f;
+}
+
+.home-printer-output-tray {
+  z-index: 4;
+  top: calc(var(--printer-width) * .805);
+  width: calc(var(--printer-width) * .635);
+  height: calc(var(--printer-width) * .098);
+  transform: perspective(var(--printer-width)) rotateX(25deg);
+  transform-origin: center bottom;
+  border: 1px solid #3b5048;
+  border-radius: 0 0 5px 5px;
+  background: linear-gradient(#586b62 0 77%, #3b5048 78%);
+  box-shadow: 0 2px 2px rgb(32 59 45 / 18%);
+}
+
+.home-printer-intake-back {
+  top: calc(var(--printer-width) * .117);
+  width: calc(var(--paper-width) * 1.14);
+  height: calc(var(--printer-width) * .21);
+  border: 1px solid #849d8e;
+  border-radius: 5% 5% 0 0 / 14% 14% 0 0;
+  background: linear-gradient(105deg, #a7bdae, #b9cabc 58%, #8da697);
+  box-shadow: inset 0 1px 0 rgb(243 249 240 / 74%);
+}
+
+.home-printer-intake-slot {
+  z-index: 3;
+  top: calc(var(--intake-y) - var(--printer-width) * .017);
+  width: calc(var(--paper-width) * 1.23);
+  height: calc(var(--printer-width) * .033);
+  border: 1px solid #9caf9e;
+  border-radius: 8px;
+  background: #506d5d;
+  box-shadow: inset 0 2px 2px #2e493e;
+}
+
+.home-printer-intake {
+  z-index: 4;
+  top: calc(var(--intake-y) - var(--paper-height));
+  width: calc(var(--paper-width) * 1.09);
+  height: var(--paper-height);
+  overflow: clip;
+  transform: rotateX(-68deg);
+  transform-origin: center bottom;
+}
+
+.home-printer-stack,
+.home-printer-feed-sheet {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: var(--paper-width);
+  height: var(--paper-height);
+  margin-left: calc(var(--paper-width) * -.5);
+  border: 1px solid #b6c9b9;
+  border-radius: 2px;
+  background: linear-gradient(130deg, #fffffa, #f6f8f0 72%, #e4ecdf);
+}
+
+.home-printer-stack {
+  transform: translate(2%, 24%);
+  box-shadow: 1px 3px 0 #abc0b0, 3px 7px 0 #eff5ec;
+}
+
+.home-printer-feed-sheet {
+  transform: translateY(10%);
+  background: linear-gradient(135deg, #fff, #fcfcf6 67%, #e8efe4);
+  box-shadow: -2px 2px 8px rgb(21 54 36 / 16%);
+}
+
+.home-printer-intake-lip {
+  z-index: 5;
+  top: var(--intake-y);
+  width: calc(var(--paper-width) * 1.16);
+  height: calc(var(--printer-width) * .016);
+  border: 1px solid #9caf9f;
+  border-radius: 2px 2px 4px 4px;
+  background: linear-gradient(#c0cdc0, #dce6d9);
+}
+
+.home-printer-page {
+  position: absolute;
+  z-index: 6;
+  top: var(--output-y);
+  left: calc(50% - var(--paper-width) / 2);
+  width: var(--paper-width);
+  height: var(--paper-height);
+  visibility: hidden;
+  transform: rotateX(74deg);
+  transform-origin: center top;
+}
+
+.home-printer-page[data-active],
+.home-printer-page[data-landed] {
+  visibility: visible;
+}
+
+.home-printer-page[data-landed] {
+  z-index: 5;
+  transform: var(--paper-rest);
+}
+
+.home-printer-page-track {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+}
+
+.home-printer-page[data-landed] .home-printer-page-track {
+  overflow: visible;
+}
+
+.home-printer-document {
+  position: absolute;
+  inset: 0;
+  transform: translateY(-100%);
+}
+
+.home-printer-page[data-landed] .home-printer-document {
+  transform: none;
+  box-shadow: 1px 3px 6px rgb(21 58 38 / 17%);
+}
+
+.home-printer-document::before,
+.home-printer-curl {
+  position: absolute;
+  inset: 0 0 19%;
+  border: 1px solid #c8d6c9;
+  border-bottom: 0;
+  border-radius: 2px 2px 0 0;
+  background: linear-gradient(125deg, #fff, #fcfdf8);
+}
+
+.home-printer-document::before {
+  content: "";
+}
+
+.home-printer-curl {
+  inset: 80% 0 0;
+  border-top: 0;
+  border-bottom: 1px solid #c8d6c9;
+  border-radius: 0 0 2px 2px;
+  background: linear-gradient(176deg, #fcfdf9 15%, #eef4ed);
+  transform-origin: center top;
+}
+
+.home-printer-ink {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #194b36;
+  padding-inline-end: 18%;
+  font-size: calc(var(--paper-width) * .47);
+  font-weight: 790;
+  line-height: 1;
+  opacity: 0;
+}
+
+.home-printer-page[data-landed] .home-printer-ink { opacity: 1; }
+
+@media (scripting: none), (prefers-reduced-motion: reduce) {
+  .home-print-scene:not([data-ready]) .home-printer-page {
+    visibility: visible;
+    transform: var(--paper-rest);
+  }
+
+  .home-print-scene:not([data-ready]) .home-printer-page-track {
+    overflow: visible;
+  }
+
+  .home-print-scene:not([data-ready]) .home-printer-document {
+    transform: none;
+    box-shadow: 1px 3px 6px rgb(21 58 38 / 17%);
+  }
+
+  .home-print-scene:not([data-ready]) .home-printer-ink { opacity: 1; }
+}
+
+.home-printer > .home-printer-light {
+  z-index: 5;
+  top: calc(var(--printer-width) * .682);
+  left: calc(50% + var(--printer-width) * .406);
+  right: auto;
+  display: grid;
+  width: max(12px, calc(var(--printer-width) * .044));
+  aspect-ratio: 1;
+  place-items: center;
+  transform: translate(-50%, -50%);
+  border: 1px solid #b0c1b0;
+  border-radius: 50%;
+  background: #e7ede1;
+  box-shadow: inset 0 1px 1px rgb(64 98 77 / 16%), 0 1px 0 rgb(255 255 255 / 70%);
+  color: #408864;
+}
+
+.home-printer-light::after {
+  content: "";
+  width: 31%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.home-print-scene[data-printing] .home-printer-light {
+  color: #35774b;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .home-print-scene[data-visible][data-ready] .home-printer-light::after {
+    animation: printer-status 4.8s ease-in-out infinite;
+  }
+
+  .home-print-scene[data-visible][data-printing] .home-printer-light::after {
+    animation-duration: .94s;
+  }
+}
+
+@keyframes printer-status {
+  0%, 100% { opacity: .89; }
+  50% { opacity: .40; }
+}
+

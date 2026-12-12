@@ -17,11 +17,11 @@
   max-height: calc(100dvh - 40px);
   overflow: auto;
   padding: 0;
-  border: 1px solid var(--qp-control-border);
+  border: 1px solid #84a994;
   border-radius: 16px;
   background: var(--qp-surface);
   color: var(--ink);
-  box-shadow: 0 6px 0 #080808, 0 22px 60px #0006;
+  box-shadow: 0 6px 0 #113b2b, 0 22px 60px rgb(15 40 29 / 34%);
 }
 
 .owner-daily-summary[open] {
@@ -29,7 +29,7 @@
 }
 
 .owner-daily-summary::backdrop {
-  background: var(--qp-backdrop);
+  background: rgb(19 36 28 / 55%);
   animation: qp-fade 220ms ease-out both;
 }
 
@@ -76,16 +76,16 @@
   cursor: pointer;
 }
 
-.daily-summary-close:hover { background: var(--qp-surface); }
+.daily-summary-close:hover { background: #f2f4f3; }
 
 .daily-summary-payments {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   margin: clamp(12px, 3vw, 20px) clamp(12px, 4vw, 22px) 0;
-  border: 1px solid var(--line);
+  border: 1px solid #d2e1d7;
   border-radius: 10px;
   background: var(--paper);
-  box-shadow: 0 2px 0 #0005;
+  box-shadow: 0 2px 0 #dce8de;
   text-align: center;
 }
 
@@ -114,7 +114,7 @@
   grid-column: 1 / -1;
   padding: 13px 10px 12px;
   border-bottom: 1px solid var(--line);
-  background: radial-gradient(ellipse at 50% 100%, var(--mint), transparent 88%);
+  background: radial-gradient(ellipse at 50% 100%, #e8f3e9, transparent 88%);
 }
 
 .daily-summary-total dd {
@@ -137,7 +137,7 @@
   gap: 2px;
   padding: 7px 9px;
   border-radius: 7px;
-  background: var(--qp-surface);
+  background: #eaf0eb;
   font-size: .875rem;
   text-align: center;
 }
@@ -149,7 +149,7 @@
   align-items: center;
   gap: 10px;
   padding: 6px 11px;
-  background: var(--mint);
+  background: #dbece0;
   color: var(--green-dark);
   font-weight: 650;
   text-align: start;

@@ -1,7 +1,8 @@
 import type { CSSProperties } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight, Clock3, MapPin, Minus, Phone, Plus, Printer, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, Clock3, MapPin, Minus, Phone, Plus, Printer, Zap } from "lucide-react";
+import QPrintBrand from "@/components/qprint-brand";
 import { printColorLabels } from "@/lib/print-colors";
 import { nextOpeningMessage, shopDays } from "@/lib/shop-hours";
 import { storefrontColors, type StorefrontSettings, type StorefrontShop } from "@/lib/shop-storefront";
@@ -13,11 +14,6 @@ const week = [...shopDays.slice(1), shopDays[0]];
 
 function timeLabel(value: string) {
   return time.format(new Date(`2000-01-01T${value}:00Z`));
-}
-
-function StorefrontBrand({ preview }: { preview: boolean }) {
-  const brand = <><span className="order-brand-mark" aria-hidden="true"><i /><i /><i /><i /></span><span>qprint<span>.</span></span></>;
-  return preview ? <span className="order-brand">{brand}</span> : <Link href="/" className="order-brand" aria-label="QPrint home">{brand}</Link>;
 }
 
 export default function ShopStorefront({ shop, settings, logo, cover, preview = false, embedded = false }: {
@@ -34,10 +30,12 @@ export default function ShopStorefront({ shop, settings, logo, cover, preview = 
   const about = settings.hideAbout ? null : settings.about.trim() || shop.description;
   const number = shop.contactNumber?.trim().replace(/[^+\d]/g, "");
 
-  return <div className={preview ? "storefront qp-dark-theme" : "storefront"} style={style} data-palette={settings.palette}>
+  const findShops = <><ArrowLeft size={16} aria-hidden="true" /> Find shops</>;
+
+  return <div className="storefront" style={style}>
     {!embedded && <header className="storefront-topbar">
-      <StorefrontBrand preview={preview} />
-      {preview ? <span className="storefront-return">Find shops</span> : <Link className="storefront-return" href="/#find-a-shop">Find shops</Link>}
+      {preview ? <span className="storefront-return">{findShops}</span> : <Link className="storefront-return" href="/#find-a-shop">{findShops}</Link>}
+      <QPrintBrand className="storefront-platform" preview={preview} />
     </header>}
     <div className="storefront-content">
       <section className="storefront-hero" data-layout={settings.layout}>

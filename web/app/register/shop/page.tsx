@@ -5,6 +5,7 @@ import "../../register.css";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import QPrintBrand from "@/components/qprint-brand";
 import { formatShopContact, isRegistrationEmail, shopRegistrationErrors } from "@/lib/shop-registration";
 
 function formatOwnerContact(value: string) {
@@ -56,13 +57,10 @@ export default function ShopRegistrationPage() {
   }
 
   return (
-    <main className="register-page">
-      <header className="register-topbar">
-        <Link href="/" className="order-brand" aria-label="QPrint home">
-          <span className="order-brand-mark" aria-hidden="true"><i /><i /><i /><i /></span>
-          <span>qprint<span>.</span></span>
-        </Link>
-        <Link href="/login" className="login-back">Shop sign in</Link>
+    <main className="register-page qp-page-art">
+      <header className="qp-topbar">
+        <QPrintBrand />
+        <Link href="/login" className="qp-nav-action">Shop sign in</Link>
       </header>
       <section className="register-shell" aria-labelledby="register-title">
         <div className="register-intro">

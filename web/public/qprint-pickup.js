@@ -12,7 +12,7 @@ self.addEventListener("push", (event) => {
     await self.registration.showNotification("QPrint · Ready for pickup", {
       body: `Order ${jobCode} is ready to collect.`,
       tag: jobCode,
-      icon: "/favicon.ico",
+      icon: "/qprint-logo.png",
       data: { url: token ? `/track#${new URLSearchParams({ jobCode, token })}` : "/track" },
     });
     await cache.delete(key);

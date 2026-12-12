@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, Eye, LoaderCircle, Plus, Upload, X, Zap } from "lucide-react";
 import { bytesPerMB, maxOrderFiles, maxOrderUploadMB, maxPdfFileMB, printPaperSizes, readPrintPageLayouts, type PrintOrientation, type PrintPageLayout } from "@/lib/print-pdf";
-import { formatPages, pageNumbers, printColorLabels, printColors, type PrintColor, type PrintColorMode } from "@/lib/print-colors";
+import { formatPageRanges, formatPages, pageNumbers, printColorLabels, printColors, type PrintColor, type PrintColorMode } from "@/lib/print-colors";
 import { paperSize } from "@/lib/print-batch";
 import { countPrintSheets, planPaperRuns } from "@/lib/paper-runs";
 import { estimateShopPrintTotal, printerSupportsEstimate } from "@/lib/print-estimate";
@@ -51,8 +51,7 @@ function describePages(document: DocumentItem) {
   const count = selectedPages(document.pageRanges);
   if (!count) return "Choose pages";
   if (count === document.pageCount) return count === 1 ? "Page 1" : `All ${count} pages`;
-  const ranges = document.pageRanges.map(({ start, end }) => start === end ? String(start) : `${start}–${end}`);
-  return `${count === 1 ? "Page" : "Pages"} ${ranges.join(", ")}`;
+  return `${count === 1 ? "Page" : "Pages"} ${formatPageRanges(document.pageRanges)}`;
 }
 
 function printDetails(plan: { papers: string[]; copies: number; orientation: PrintOrientation; colors: PrintColor[]; autoPaper: boolean; usesFallback: boolean }, checking: boolean) {
@@ -258,10 +257,10 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
           if (signal.aborted) return;
           if (extension !== ".pdf" && extension !== ".docx") pageLayouts.forEach((layout) => { layout.paper = null; });
           const savedRanges = savedSettings?.pageRanges;
-          const rangeInputs = savedRanges && (savedRanges.length !== 1 || savedRanges[0].start !== 1 || savedRanges[0].end !== pageCount)
-            ? savedRanges.map(({ start, end }, index) => ({ id: index + 1, from: String(start), to: String(end) })) : null;
+          const pageRangeText = savedRanges && (savedRanges.length !== 1 || savedRanges[0].start !== 1 || savedRanges[0].end !== pageCount)
+            ? formatPageRanges(savedRanges) : null;
           const pageRanges = savedRanges ? (savedRanges.every(({ end }) => end <= pageCount) ? savedRanges : []) : [{ start: 1, end: pageCount }];
-          result = { id, source, status: "ready", item: { id, source, file, pageCount, pageRanges, rangeInputs, pageLayouts } };
+          result = { id, source, status: "ready", item: { id, source, file, pageCount, pageRanges, pageRangeText, pageLayouts } };
         } catch (failure) {
           if (signal.aborted) return;
           result = { id, source, status: "failed", error: failure instanceof Error ? failure.message : "This file could not be prepared." };
@@ -275,7 +274,7 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
 
   function reviewOrder() {
     if (!files.length) return setError("Upload at least one file to continue.");
-    if (!validPageSelection) return setError("Check the From and To values for each file. Page ranges can’t overlap.");
+    if (!validPageSelection) return setError("Choose valid pages for each file.");
     if (!validCopies) return setError("Copies must be a whole number between 1 and 999.");
     goToReview(true);
   }
@@ -488,9 +487,9 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
           {!reviewing && files.length > 0 && <section className="order-pages" aria-labelledby="order-pages-title">
             <div>
               <h3 id="order-pages-title">Pages to print</h3>
-              <p>{fullPageCount === 1 ? "Page 1" : selectedPageCount === fullPageCount ? `All ${fullPageCount} pages` : `${selectedPageCount} of ${fullPageCount} pages selected`}</p>
+              <p>{validPageSelection && fullPageCount === 1 ? "Page 1" : selectedPageCount === fullPageCount ? `All ${fullPageCount} pages` : `${selectedPageCount} of ${fullPageCount} pages selected`}</p>
             </div>
-            {(files.length > 1 || fullPageCount > 1) && <button className="flow-button" type="button" aria-haspopup="dialog" disabled={isReading} onClick={(event) => {
+            {(fullPageCount > 1 || !validPageSelection) && <button className="flow-button" type="button" aria-haspopup="dialog" disabled={isReading} onClick={(event) => {
               event.currentTarget.focus({ preventScroll: true });
               setChoosingPages(true);
             }}>Choose pages</button>}
@@ -610,8 +609,9 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
           </div>
         </section>
 
-        <aside className="order-sidebar" aria-label="Print summary">
+        <aside className="order-sidebar" aria-labelledby="print-summary-heading">
           <div className="sidebar-shop-card">
+            <h2 id="print-summary-heading">Print summary</h2>
             {files.length > 0 && <div className="sidebar-detail"><span>Files</span><b>{files.length}</b></div>}
             <div className="sidebar-detail"><span>Pages selected</span><b>{selectedPageCount}</b></div>
             <div className="sidebar-detail"><span>Sheets to print</span><b>{validCopies ? counts.black_white + counts.colored : "–"}</b></div>

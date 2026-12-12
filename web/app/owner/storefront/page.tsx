@@ -7,7 +7,7 @@ import StorefrontEditor from "./storefront-editor";
 async function EditorPage() {
   const owner = await getOwnerContext();
   const data = await readStorefrontShop(owner.shopId);
-  return <OwnerShell ownerName={owner.fullName} shopName={owner.shopName} shopActive={owner.shopActive}>
+  return <OwnerShell ownerName={owner.fullName} shopName={owner.shopName} shopActive={owner.shopActive} active="storefront">
     <div className="owner-page-content storefront-editor-page">
       {data ? <StorefrontEditor key={owner.shopId} shop={data.shop} appearance={data.appearance} />
         : <p role="status">Your storefront is unavailable. Refresh to try again.</p>}

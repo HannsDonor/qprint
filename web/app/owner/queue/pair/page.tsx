@@ -7,6 +7,7 @@ import { getPrinterMonitor } from "@/lib/printer-monitor";
 import { getOwnerSession } from "@/lib/session";
 import ApprovePrinter from "./approve-printer";
 import "../../../register.css";
+import QPrintBrand from "@/components/qprint-brand";
 
 async function PairPrinter({ searchParams }: { searchParams: Promise<{ ticket?: string | string[] }> }) {
   const { ticket } = await searchParams;
@@ -38,7 +39,8 @@ async function PairPrinter({ searchParams }: { searchParams: Promise<{ ticket?: 
 }
 
 export default function PairPrinterPage({ searchParams }: { searchParams: Promise<{ ticket?: string | string[] }> }) {
-  return <main className="login-page">
+  return <main className="login-page qp-page-art">
+    <header className="qp-topbar"><QPrintBrand /></header>
     <Suspense fallback={<p className="owner-loading">Loading printer approval.</p>}>
       <PairPrinter searchParams={searchParams} />
     </Suspense>

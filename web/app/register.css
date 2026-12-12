@@ -1,8 +1,8 @@
 .login-page,
 .register-page {
   min-height: 100vh;
-  padding: 0 24px 44px;
-  background: var(--qp-canvas);
+  padding-bottom: 44px;
+  background: var(--qp-page);
   color: var(--ink);
 }
 
@@ -11,16 +11,7 @@
   flex-direction: column;
 }
 
-.login-topbar,
-.register-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: min(1120px, 100%);
-  min-height: 72px;
-  margin-inline: auto;
-  gap: 14px;
-}
+.register-page { display: flow-root; }
 
 .login-back {
   display: inline-flex;
@@ -29,41 +20,42 @@
   gap: 8px;
   min-height: 44px;
   padding: 9px 13px;
-  border: 1px solid var(--qp-control-border);
-  border-radius: 7px;
-  background: var(--paper);
-  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--qp-control-radius);
+  background: var(--qp-surface);
+  color: var(--green-dark);
   font-size: 15px;
   font-weight: 650;
   line-height: 1.3;
 }
 
 .login-back:hover {
-  background: var(--qp-surface-raised);
+  background: var(--mint);
+  color: var(--green-dark);
 }
 
 .login-card,
 .register-card {
   border: 1px solid var(--line);
   border-radius: var(--qp-radius);
-  background: var(--paper);
+  background: var(--qp-panel);
+  box-shadow: var(--qp-panel-shadow);
   padding: clamp(20px, 4vw, 38px);
   animation: qp-enter var(--qp-enter) var(--qp-ease) backwards;
 }
 
 .login-card {
-  width: min(460px, 100%);
-  margin: clamp(30px, 8vh, 92px) auto 0;
-  box-shadow: none;
+  width: min(460px, calc(100% - 2 * var(--qp-gutter)));
+  margin: clamp(28px, 6vh, 68px) auto 0;
 }
 
 .login-card h1,
 .register-intro h1 {
   margin: 0 0 9px;
-  font-size: clamp(33px, 4vw, 42px);
-  font-weight: 670;
+  font-size: var(--qp-heading-size);
+  font-weight: 700;
   line-height: 1.12;
-  letter-spacing: -.035em;
+  letter-spacing: -.045em;
 }
 
 .register-intro h1 em {
@@ -110,8 +102,8 @@
   min-height: 46px;
   padding: 10px 12px;
   border: 1px solid var(--qp-control-border);
-  border-radius: 8px;
-  background: var(--paper);
+  border-radius: var(--qp-control-radius);
+  background: var(--qp-surface);
   color: var(--ink);
   font: inherit;
   font-size: 16px;
@@ -134,6 +126,7 @@
 .register-field textarea:focus-visible {
   outline: 2px solid var(--green);
   outline-offset: 2px;
+  background: var(--paper);
   box-shadow: none;
 }
 
@@ -145,9 +138,9 @@
   margin-top: 20px;
   padding: 10px 15px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--qp-control-radius);
   background: var(--green);
-  color: var(--qp-action-ink);
+  color: #fff;
   font: inherit;
   font-size: 16px;
   font-weight: 650;
@@ -155,7 +148,7 @@
 }
 
 .login-submit:hover:not(:disabled) {
-  background: var(--qp-action-hover);
+  background: var(--green-dark);
 }
 
 .login-submit:disabled {
@@ -178,10 +171,10 @@
 .login-error {
   margin-top: 13px;
   padding: 9px 12px;
-  border: 1px solid var(--qp-danger-border);
+  border: 1px solid #eed4cd;
   border-radius: 6px;
-  background: var(--qp-danger-surface);
-  color: var(--qp-danger-ink);
+  background: #fcf1ee;
+  color: #922f24;
   font-size: 15px;
   line-height: 1.5;
 }
@@ -191,7 +184,7 @@
   grid-template-columns: minmax(0, .7fr) minmax(0, 1.3fr);
   align-items: start;
   gap: clamp(22px, 4vw, 60px);
-  width: min(1120px, 100%);
+  width: min(1080px, calc(100% - 2 * var(--qp-gutter)));
   margin: clamp(22px, 5vw, 62px) auto 0;
 }
 
@@ -270,11 +263,6 @@
 }
 
 @media (max-width: 480px) {
-  .login-page,
-  .register-page {
-    padding-inline: 16px;
-  }
-
   .register-grid {
     grid-template-columns: 1fr;
   }

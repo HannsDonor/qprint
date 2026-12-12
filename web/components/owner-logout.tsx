@@ -19,7 +19,7 @@ export default function OwnerLogout() {
     }
   }
 
-  return <button className="owner-logout" type="button" onClick={logout} disabled={busy}>
+  return <button className="qp-nav-action owner-logout" type="button" onClick={logout} disabled={busy}>
     <LogOut size={15} aria-hidden="true" /> {busy ? "Signing out…" : "Sign out"}
   </button>;
 }

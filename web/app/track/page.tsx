@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Printer } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
+import QPrintBrand from "@/components/qprint-brand";
 import PickupAlertButton from "./pickup-alert-button";
 import EditOrder from "./edit-order";
 import "../order/order-flow.css";
@@ -104,9 +105,12 @@ function TrackedOrder({ hash }: { hash: string }) {
     }
   }
 
-  return <main className="order-page track-page">
+  return <main className="order-page track-page qp-page-art">
+    <header className="qp-topbar">
+      <QPrintBrand />
+      <Link href="/#find-a-shop" className="qp-nav-action">Find shops</Link>
+    </header>
     <div className="order-shell track-shell">
-      <Link href="/" className="track-home">QPrint</Link>
       <section className="order-main-card track-card">
         <h1>{order ? `Order ${order.jobCode}` : "Track your order"}</h1>
         {order?.shopName && <p>{order.shopName}</p>}
