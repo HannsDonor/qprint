@@ -8,6 +8,8 @@ export type LivePrintProgress = {
 export type TrackedOrder = {
   jobCode: string;
   shopName: string | null;
+  shopContact?: string | null;
+  brand?: { logo?: string; accent: string };
   total: string | null;
   status: string;
   notice: string | null;

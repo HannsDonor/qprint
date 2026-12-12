@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Bookmark, Check, FileText, Link2, Printer } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
+import ShopBadge from "@/components/shop-badge";
 import QPrintBrand from "@/components/qprint-brand";
 import { orderTrackingPath, type TrackedOrder } from "@/lib/order-tracking";
 import { removeOrderLink, saveOrderLink, useSavedOrderLinks } from "@/lib/saved-order-link";
@@ -20,14 +21,14 @@ const statusMessages: Record<string, string> = {
   preparing_print: "Preparing to print",
   printing: "Printing",
   checking_output: "Waiting for the shop to check your prints",
-  ready_for_pickup: "Ready for pickup",
-  completed: "Collected",
+  ready_for_pickup: "Prints ready",
+  completed: "Prints received",
   expired: "Order expired",
   failed: "Order needs attention",
   cancelled: "Order canceled",
   on_hold: "On hold",
 };
-const orderStages = ["Payment", "Queue", "Printing", "Pickup"];
+const orderStages = ["Payment", "Queue", "Printing", "Receive prints"];
 const currentStage: Record<string, number> = {
   awaiting_payment: 0, paid: 1, queued: 1, preparing_print: 2,
   printing: 2, checking_output: 2, ready_for_pickup: 3, completed: 4,
@@ -181,7 +182,7 @@ function TrackedOrder({ hash }: { hash: string }) {
     <div className="order-shell track-shell">
       <section className="order-main-card track-card">
         <h1>{order ? `Order ${order.jobCode}` : "Track your order"}</h1>
-        {order?.shopName && <p>{order.shopName}</p>}
+        {order?.shopName && <ShopBadge name={order.shopName} brand={order.brand} contact={order.shopContact} />}
         {order?.priority && <p><strong className="order-priority-label">Priority printing</strong></p>}
         {stage !== undefined && <OrderTimeline stage={stage} />}
         {error && <p className="inline-error" role="alert">{error}{order && " Showing the last update."}</p>}

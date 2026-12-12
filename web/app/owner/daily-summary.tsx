@@ -5,20 +5,21 @@ import { useId, useRef } from "react";
 import "./daily-summary.css";
 
 type DailySummaryProps = {
+  title: string;
   date: string;
   revenue: string;
   cash: string;
   qr: string;
-  collectedToday: number;
+  collected: number;
   waitingToPrint: number;
   readyForPickup: number;
 };
 
 export default function DailySummary({
-  date, revenue, cash, qr, collectedToday, waitingToPrint, readyForPickup,
+  title, date, revenue, cash, qr, collected, waitingToPrint, readyForPickup,
 }: DailySummaryProps) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const title = useId();
+  const titleId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
 
   return (
@@ -30,20 +31,20 @@ export default function DailySummary({
         aria-haspopup="dialog"
         onClick={() => dialog.current?.showModal()}
       >
-        Daily summary
+        {title}
       </button>
       <dialog
         ref={dialog}
         className="owner-daily-summary"
-        aria-labelledby={title}
+        aria-labelledby={titleId}
         onClose={() => trigger.current?.focus()}
       >
         <header className="daily-summary-heading">
           <div>
-            <h2 id={title}>Daily summary</h2>
+            <h2 id={titleId}>{title}</h2>
             <p>{date}</p>
           </div>
-          <button type="button" className="daily-summary-close" aria-label="Close daily summary" onClick={() => dialog.current?.close()}>
+          <button type="button" className="daily-summary-close" aria-label="Close summary" onClick={() => dialog.current?.close()}>
             <X size={18} aria-hidden="true" />
           </button>
         </header>
@@ -59,10 +60,10 @@ export default function DailySummary({
 
         <dl className="daily-summary-orders">
           <div className="daily-summary-collected">
-            <dt>Collected today</dt><dd>{collectedToday.toLocaleString("en-PH")}</dd>
+            <dt>Orders handed over</dt><dd>{collected.toLocaleString("en-PH")}</dd>
           </div>
-          <div><dt>Waiting to print</dt><dd>{waitingToPrint.toLocaleString("en-PH")}</dd></div>
-          <div><dt>Ready for pickup</dt><dd>{readyForPickup.toLocaleString("en-PH")}</dd></div>
+          <div><dt>Waiting to print now</dt><dd>{waitingToPrint.toLocaleString("en-PH")}</dd></div>
+          <div><dt>Orders ready now</dt><dd>{readyForPickup.toLocaleString("en-PH")}</dd></div>
         </dl>
       </dialog>
     </>

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2";
 import { db } from "@/lib/db";
+import { printableOrderFilesSql } from "@/lib/document-cleanup";
 import { awaitingSpoolerUpdate, blocksAutoPrint, buildPrintPdf, currentPaperSql, effectivePrintState, mixedPageColors, newAttemptId, nextPaidBatch, nextPaidPrint, printerCanAccept, printTransaction, readCurrentPaperRun, readPrintAutomation, reconcileReaderRun, requiredPaperChange, type DispatchRow } from "@/lib/print-dispatch";
 import { getPrinterMonitor, printerTokenHash } from "@/lib/printer-monitor";
 import { buildPrinterTestPage, printerTestStatus, readPrinterTest } from "@/lib/printer-test";
@@ -76,7 +77,8 @@ export async function POST(request: Request) {
           FROM shop_print_dispatches d JOIN print_jobs j ON j.id = d.job_id JOIN print_settings p ON p.job_id = j.id
           LEFT JOIN shop_printer_job_links l ON l.job_id = j.id
           WHERE d.shop_id = ? AND d.state = 'requested' AND j.paid_at IS NOT NULL AND j.status IN ('queued','printing') AND l.job_id IS NULL
-          ORDER BY d.updated_ms, d.job_id LIMIT 1`, [shopId]);
+            AND (${printableOrderFilesSql})
+          ORDER BY d.updated_ms, d.job_id LIMIT 1`, [shopId, new Date(now)]);
         const requested = candidates[0];
         if (!requested && test && testState === "requested" && body.testPrint === true && printer?.canTestPrint) {
           const lease = randomBytes(32).toString("hex");
@@ -181,6 +183,9 @@ export async function POST(request: Request) {
 
       if (action === "begin") {
         if (effectivePrintState(dispatch) !== "preparing") return error("This attempt cannot be sent twice.");
+        const [[printable]] = await connection.query<RowDataPacket[]>(`SELECT j.id FROM print_jobs j
+          WHERE j.id = ? AND (${printableOrderFilesSql})`, [dispatch.job_id, new Date()]);
+        if (!printable) return error("This order’s print files have expired or are unavailable.");
         const { printer } = await getPrinterMonitor(shopId, connection);
         if (!printerCanAccept(printer)) return error("The Windows queue is busy or the printer needs attention.");
         await connection.execute(`UPDATE shop_print_dispatches SET state = 'sending', updated_ms = ? WHERE job_id = ?`, [Date.now(), dispatch.job_id]);

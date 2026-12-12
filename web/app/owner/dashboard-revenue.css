@@ -1,0 +1,126 @@
+.dashboard-revenue-actions,
+.dashboard-revenue-range,
+.dashboard-revenue-date {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dashboard-revenue-actions,
+.dashboard-revenue-range {
+  flex-wrap: wrap;
+}
+
+.dashboard-periods {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--qp-panel-border);
+  border-radius: var(--qp-control-radius);
+  background: var(--qp-surface);
+}
+
+.dashboard-periods a,
+.dashboard-range-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  min-height: 36px;
+  border-radius: calc(var(--qp-control-radius) - 3px);
+  color: var(--qp-muted);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.dashboard-periods a { padding-inline: 12px; }
+.dashboard-periods a:hover,
+.dashboard-range-arrow:not(:disabled):hover { background: var(--mint); color: var(--green-dark); }
+.dashboard-periods a[aria-current="page"] { background: var(--green-dark); color: white; }
+
+.dashboard-revenue-range { margin-top: 12px; }
+.dashboard-revenue-date { font-weight: 650; }
+.dashboard-range-arrow { flex: none; border: 1px solid var(--qp-panel-border); }
+.dashboard-range-arrow:disabled { opacity: .38; }
+
+.dashboard-revenue-total { margin: 16px 0 0; }
+.dashboard-revenue-total dt,
+.daily-payment-summary dt { color: var(--ink); font-size: 14px; font-weight: 650; }
+.owner-dashboard-revenue .revenue-value { margin: 3px 0 0; }
+.daily-payment-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  gap: 8px;
+  margin: 14px 0;
+}
+.daily-payment-summary > div {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--qp-panel-border);
+  border-radius: var(--qp-control-radius);
+  background: var(--qp-surface);
+}
+.daily-payment-summary dd { margin: 3px 0 0; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.daily-payment-summary small { display: block; margin-top: 2px; color: var(--qp-muted); font-size: 13px; font-weight: 450; }
+
+.dashboard-revenue-chart-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 14px 0 8px; }
+.dashboard-revenue-chart-heading h3 { margin: 0; font-size: 15px; font-weight: 650; }
+.dashboard-revenue-chart-heading span { color: var(--qp-muted); font-size: 13px; }
+.dashboard-revenue-chart {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+  padding: 4px 6px 0 0;
+}
+.dashboard-revenue-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+  color: var(--qp-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.dashboard-revenue-scale span:only-child { margin-top: auto; }
+.dashboard-revenue-bars,
+.dashboard-revenue-axis {
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: repeat(var(--revenue-columns), minmax(0, 1fr));
+}
+.dashboard-revenue-bars {
+  height: 116px;
+  border-bottom: 1px solid var(--qp-panel-border);
+  background: repeating-linear-gradient(to top, transparent 0 calc(25% - 1px), var(--qp-panel-border) calc(25% - 1px) 25%);
+}
+.dashboard-revenue-bars > div { display: grid; align-items: end; height: 100%; }
+.dashboard-revenue-bars i {
+  justify-self: center;
+  width: 72%;
+  max-width: 34px;
+  min-height: 2px;
+  border-radius: 4px 4px 0 0;
+  background: #478965;
+}
+.dashboard-revenue-axis {
+  margin-top: 5px;
+  color: var(--qp-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.dashboard-revenue-axis span { justify-self: center; }
+.dashboard-revenue-axis span:first-child { justify-self: start; }
+.dashboard-revenue-axis span:last-child { justify-self: end; }
+
+.dashboard-revenue-details { margin-top: 12px; color: var(--qp-muted); font-size: 14px; }
+.dashboard-revenue-details summary { width: fit-content; padding-block: 6px; cursor: pointer; font-weight: 650; }
+.dashboard-revenue-details .owner-table { margin-top: 8px; }
+.dashboard-revenue-details .owner-table th[scope="row"] { padding-block: 8px; font-weight: 500; }
+.dashboard-revenue-details .owner-table :is(th, td):last-child { text-align: right; }
+.dashboard-revenue-empty { margin: 0; padding-block: 14px; color: var(--qp-muted); }
+
+@media (max-width: 580px) {
+  .dashboard-periods a,
+  .dashboard-range-arrow { min-height: 44px; }
+  .dashboard-revenue-axis { font-size: 11px; }
+}

@@ -23,7 +23,7 @@ async function ServicesContent() {
     colored: prices.get("colored")?.price ?? "0.00",
   };
 
-  return <OwnerShell ownerName={owner.fullName} shopName={owner.shopName} shopActive={owner.shopActive} active="services">
+  return <OwnerShell active="services">
     <div className="owner-page-content">
       <header className="owner-page-heading"><h1>Services &amp; pricing</h1>
         <Link href="/owner/storefront" className="owner-secondary-link">Customize storefront</Link>
@@ -41,7 +41,7 @@ async function ServicesContent() {
             ? <p>The counter generates a QR for each order and confirms payment automatically. {paymongo.live ? "Live mode." : "Test mode."}</p>
             : <><p>Customers scan this code at the counter to pay by GCash.</p><PaymentQrForm /></>}
         </section>
-        <HoursForm initialHours={hours.get(owner.shopId) ?? null} />
+        <HoursForm initialHours={hours.get(owner.shopId) ?? null} acceptsOrders={owner.shopActive} />
         <PresetsForm initialPresets={presets} />
       </div>
     </div>

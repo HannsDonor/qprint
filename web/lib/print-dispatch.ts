@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { PDFDocument } from "pdf-lib";
 import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
 import { db } from "@/lib/db";
+import { printableOrderFilesSql } from "@/lib/document-cleanup";
 import { readOrderDocument } from "@/lib/document-storage";
 import { paperChangeNeeded, planPrintBatch, printBatchLookahead } from "@/lib/print-batch";
 import { readPaperRuns, type PaperRun } from "@/lib/paper-runs";
@@ -99,8 +100,9 @@ async function paidPrintCandidates(shopId: number, connection: Pick<Pool, "query
     LEFT JOIN shop_print_dispatches d ON d.job_id = j.id
     LEFT JOIN shop_printer_job_links l ON l.job_id = j.id
     WHERE j.shop_id = ? AND j.status = 'queued' AND j.paid_at IS NOT NULL AND d.job_id IS NULL AND l.job_id IS NULL
+      AND (${printableOrderFilesSql})
     ${reserved ? "AND j.id IN (?)" : ""} ORDER BY ${paidQueueOrderSql} LIMIT ?`,
-    reserved ? [shopId, reserved, limit] : [shopId, limit]);
+    reserved ? [shopId, new Date(), reserved, limit] : [shopId, new Date(), limit]);
   return jobs.map((job) => ({ ...job, priority: Boolean(job.priority) }));
 }
 

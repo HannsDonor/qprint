@@ -6,7 +6,7 @@ import QueueList from "./queue-list";
 async function QueueContent() {
   const owner = await getOwnerContext();
   const queue = await getOwnerQueue(owner.shopId);
-  return <OwnerShell ownerName={owner.fullName} shopName={owner.shopName} shopActive={owner.shopActive} active="queue">
+  return <OwnerShell active="queue">
     <div className="owner-page-content"><div className="owner-page-heading"><div><h1>Printing queue</h1><p>Select an order to see its files and print settings.</p></div></div><QueueList initialQueue={queue} /></div>
   </OwnerShell>;
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, ScanLine, StopCircle } from "lucide-react";
+import { Camera, CameraOff, ScanLine, StopCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -29,7 +29,7 @@ async function listCameras() {
   return (devices ?? []).filter((device) => device.kind === "videoinput" && device.deviceId);
 }
 
-export default function CounterCamera({ paused, onRead }: { paused: boolean; onRead: (code: string) => void }) {
+export function useCounterCamera(paused: boolean, onRead: (code: string) => void) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const reader = useRef<ReturnType<typeof createQrReader> | null>(null);
@@ -39,6 +39,13 @@ export default function CounterCamera({ paused, onRead }: { paused: boolean; onR
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [cameraId, setCameraId] = useState("");
   const [error, setError] = useState("");
+
+  // The decoder stays mounted in the owner layout. Only the preview follows the scanner page.
+  const attachPreview = useCallback((preview: HTMLVideoElement | null) => {
+    if (!preview || state !== "active") return;
+    preview.srcObject = streamRef.current;
+    return () => { preview.srcObject = null; };
+  }, [state]);
 
   useEffect(() => {
     const readQr = reader.current;
@@ -78,7 +85,7 @@ export default function CounterCamera({ paused, onRead }: { paused: boolean; onR
     const video = videoRef.current;
     if (!video || opening.current || streamRef.current) return;
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError("Camera access requires HTTPS or localhost. You can enter a QR manually below.");
+      setError("Camera access requires HTTPS or localhost. You can still enter the QR details manually.");
       return;
     }
 
@@ -88,12 +95,12 @@ export default function CounterCamera({ paused, onRead }: { paused: boolean; onR
     setError("");
     try {
       reader.current = createQrReader();
-      const stream = await navigator.mediaDevices.getUserMedia({ video: selectedCamera ? { deviceId: { exact: selectedCamera } } : true }).catch((failure: unknown) => {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: selectedCamera ? { deviceId: { exact: selectedCamera } } : true, audio: false }).catch((failure: unknown) => {
         if (request.signal.aborted || !selectedCamera || !(failure instanceof Error)
           || !["NotFoundError", "OverconstrainedError"].includes(failure.name)) throw failure;
         setCameraId("");
         saveCameraId("");
-        return navigator.mediaDevices.getUserMedia({ video: true });
+        return navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       });
       if (request.signal.aborted) {
         stream.getTracks().forEach((track) => track.stop());
@@ -125,6 +132,7 @@ export default function CounterCamera({ paused, onRead }: { paused: boolean; onR
 
   useEffect(() => {
     let mounted = true;
+    const video = videoRef.current;
     void listCameras().then((cameras) => { if (mounted && !streamRef.current) setDevices(cameras); });
     const timer = window.setTimeout(() => {
       const saved = savedCameraId();
@@ -138,6 +146,9 @@ export default function CounterCamera({ paused, onRead }: { paused: boolean; onR
       opening.current = null;
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
+      reader.current = null;
+      lastRead.current = null;
+      if (video) video.srcObject = null;
     };
   }, [startCamera]);
 
@@ -149,19 +160,33 @@ export default function CounterCamera({ paused, onRead }: { paused: boolean; onR
   const ready = state === "active" && !paused;
   const label = state === "active" ? (ready ? "Ready for customer" : "Scan paused")
     : state === "opening" ? "Starting camera…" : "Scanner off";
+  const enabled = state !== "off";
+  function toggle() {
+    rememberCameraAutoStart(!enabled, cameraStorage());
+    if (enabled) stopCamera();
+    else void startCamera(cameraId);
+  }
 
-  return (
+  const control = <button type="button" role="switch" aria-checked={enabled} aria-label="QR scanner"
+    className="scanner-toggle" data-ready={ready} onClick={toggle}
+    title={enabled ? "Stop scanner" : error || "Start scanner"}>
+    {enabled ? <Camera size={17} aria-hidden="true" /> : <CameraOff size={17} aria-hidden="true" />}
+    <span>Scanner {state === "opening" ? "starting…" : ready ? "on" : enabled ? "paused" : "off"}</span>
+    <span className="scanner-toggle-track" aria-hidden="true" />
+  </button>;
+
+  const panel = (
     <Card className="scanner-card">
       <CardHeader className="scanner-card-header">
         <div>
           <CardTitle className="scanner-card-title"><ScanLine /> Counter scanner</CardTitle>
-          <CardDescription>Stop the camera to keep it off until you start it again.</CardDescription>
+          <CardDescription>Scan from any shop page. Stop the scanner to keep the camera off.</CardDescription>
         </div>
         <Badge variant={ready ? "default" : "secondary"} className="scanner-status-badge" role="status">{label}</Badge>
       </CardHeader>
       <CardContent className="scanner-controls">
         <div className="scanner-video-wrap">
-          <video ref={videoRef} muted playsInline aria-label="Counter scanner camera preview" />
+          <video ref={attachPreview} autoPlay muted playsInline aria-label="Counter scanner camera preview" />
           {ready && <div className="scanner-frame" />}
           {state !== "active" && <span className="scanner-placeholder">{state === "opening" ? "Starting camera…" : "Camera off"}</span>}
         </div>
@@ -175,18 +200,13 @@ export default function CounterCamera({ paused, onRead }: { paused: boolean; onR
           </label>
           <div className="scanner-button-row">
             {state === "off"
-              ? <Button type="button" onClick={() => {
-                rememberCameraAutoStart(true, cameraStorage());
-                void startCamera(cameraId);
-              }}><Camera /> Start camera</Button>
-              : <Button type="button" variant="outline" onClick={() => {
-                rememberCameraAutoStart(false, cameraStorage());
-                stopCamera();
-              }}><StopCircle /> Stop scanner</Button>}
+              ? <Button type="button" onClick={toggle}><Camera /> Start camera</Button>
+              : <Button type="button" variant="outline" onClick={toggle}><StopCircle /> Stop scanner</Button>}
           </div>
           {error && <p className="scanner-error" role="alert">{error}</p>}
         </div>
       </CardContent>
     </Card>
   );
+  return { decoder: <video ref={videoRef} hidden muted playsInline />, control, panel, error };
 }

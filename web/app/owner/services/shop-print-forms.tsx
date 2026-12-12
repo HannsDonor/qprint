@@ -6,6 +6,7 @@ import { printColors, printColorLabels } from "@/lib/print-colors";
 import { printPaperSizes } from "@/lib/print-pdf";
 import { maxPrintPresets, type PrintPreset } from "@/lib/print-presets";
 import { emptyShopHours, shopDays, type ShopHours } from "@/lib/shop-hours";
+import OrderAvailability from "./order-availability";
 import "./shop-print-forms.css";
 
 type ShopSettings = { section: "hours"; hours: ShopHours | null } | { section: "presets"; presets: PrintPreset[] }
@@ -18,6 +19,20 @@ async function saveShopSettings(settings: ShopSettings) {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings),
   });
   if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? "Could not save the settings.");
+}
+
+function ShopPrintSwitch({ label, checked, disabled, onChange }: {
+  label: string;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return <label className="shop-print-switch">
+    <span>{label}</span>
+    <input className="sr-only" type="checkbox" role="switch" checked={checked} disabled={disabled}
+      onChange={(event) => onChange(event.target.checked)} />
+    <span className="shop-print-track" aria-hidden="true" />
+  </label>;
 }
 
 export function PriorityForm({ initialEnabled, initialFee }: { initialEnabled: boolean; initialFee: string }) {
@@ -46,10 +61,13 @@ export function PriorityForm({ initialEnabled, initialFee }: { initialEnabled: b
   return <section className="owner-settings-panel" aria-labelledby="shop-priority-title">
     <h2 id="shop-priority-title">Priority printing</h2>
     <p>Paid priority orders move ahead of standard orders waiting to print.</p>
-    <form className="shop-print-form" onSubmit={submit} onChange={() => { setSaved(false); setError(""); }}>
-      <label className="shop-print-check"><input type="checkbox" checked={enabled} disabled={busy} onChange={(event) => setEnabled(event.target.checked)} /> Offer priority printing</label>
-      <label>Fee per order (₱) <input type="number" inputMode="decimal" min="0" max="99999999.99" step="0.01" required disabled={busy}
-        value={fee} onChange={(event) => setFee(event.target.value)} /></label>
+    <form className="shop-print-form shop-priority-form" onSubmit={submit} onChange={() => { setSaved(false); setError(""); }}>
+      <ShopPrintSwitch label="Offer priority printing" checked={enabled} disabled={busy} onChange={setEnabled} />
+      <label className="shop-priority-fee">
+        Fee per order (₱)
+        <input type="number" inputMode="decimal" min="0" max="99999999.99" step="0.01" required disabled={busy}
+          value={fee} onChange={(event) => setFee(event.target.value)} />
+      </label>
       <div className="shop-print-actions">
         <Button type="submit" disabled={busy}>{busy ? "Saving…" : "Save priority settings"}</Button>
         {saved && <span role="status">Priority settings saved.</span>}
@@ -59,7 +77,7 @@ export function PriorityForm({ initialEnabled, initialFee }: { initialEnabled: b
   </section>;
 }
 
-export function HoursForm({ initialHours }: { initialHours: ShopHours | null }) {
+export function HoursForm({ initialHours, acceptsOrders }: { initialHours: ShopHours | null; acceptsOrders: boolean }) {
   const [enabled, setEnabled] = useState(initialHours !== null);
   const [hours, setHours] = useState(() => initialHours ?? emptyShopHours(defaultHours));
   const [busy, setBusy] = useState(false);
@@ -84,21 +102,22 @@ export function HoursForm({ initialHours }: { initialHours: ShopHours | null }) 
 
   return <section className="owner-settings-panel" aria-labelledby="shop-hours-title">
     <h2 id="shop-hours-title">Shop hours</h2>
+    <OrderAvailability key={String(acceptsOrders)} initialActive={acceptsOrders} />
     <form className="shop-print-form" onSubmit={submit} onChange={() => { setSaved(false); setError(""); }}>
-      <label className="shop-print-check"><input type="checkbox" checked={enabled} disabled={busy} onChange={(event) => setEnabled(event.target.checked)} /> Use regular hours</label>
+      <ShopPrintSwitch label="Use regular hours" checked={enabled} disabled={busy} onChange={setEnabled} />
       {enabled && <div className="shop-hours-fields">
         <p>Times are in Philippine time.</p>
         {shopDays.map((day) => {
           const time = hours[day];
           return <div className="shop-hours-day" key={day}>
-            <label className="shop-print-check"><input type="checkbox" checked={time !== null} disabled={busy}
-              onChange={(event) => setHours({ ...hours, [day]: event.target.checked ? defaultHours : null })} /> {day}</label>
-            {time ? <>
+            <ShopPrintSwitch label={day} checked={time !== null} disabled={busy}
+              onChange={(checked) => setHours({ ...hours, [day]: checked ? defaultHours : null })} />
+            {time ? <div className="shop-hours-time-fields">
               <input type="time" aria-label={`${day} opening time`} value={time.opens} required disabled={busy}
                 onChange={(event) => setHours({ ...hours, [day]: { ...time, opens: event.target.value } })} />
               <input type="time" aria-label={`${day} closing time`} value={time.closes} required disabled={busy}
                 onChange={(event) => setHours({ ...hours, [day]: { ...time, closes: event.target.value } })} />
-            </> : <span>Closed</span>}
+            </div> : <span className="shop-hours-closed">Closed</span>}
           </div>;
         })}
       </div>}

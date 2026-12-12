@@ -15,7 +15,7 @@ export async function customerQueueProgress(shopId: number, jobId: number) {
     || (job.position === null && job.dispatch?.state !== "requested")) return { ordersAhead: null, status, progress };
   const underway = queue.filter((other) => other.id !== jobId && !other.outputCheck && !other.dispatch?.held
     && !["failed", "review"].includes(other.dispatch?.state ?? "")
-    && (["requested", "preparing", "sending"].includes(other.dispatch?.state ?? "")
+    && ((other.dispatch?.state === "requested" && !other.filesUnavailable) || ["preparing", "sending"].includes(other.dispatch?.state ?? "")
       || ["Waiting", "Spooling", "Printing", "Paused", "Out of paper", "Offline", "Needs attention"].includes(other.print?.status ?? ""))).length;
   return { ordersAhead: underway + Math.max(0, (job.position ?? 1) - 1), status, progress };
 }

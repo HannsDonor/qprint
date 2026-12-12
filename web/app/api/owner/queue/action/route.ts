@@ -43,7 +43,7 @@ export async function POST(request: Request) {
             VALUES (?, 'ready_for_pickup', 'completed', ?, 'Staff handed the printed order to the customer.')`, [jobId, session.userId]);
         } else if (job?.status !== "completed") {
           await connection.rollback();
-          return NextResponse.json({ error: "This order must be ready for pickup before it can be marked collected." }, { status: 409 });
+          return NextResponse.json({ error: "Mark the prints ready before confirming the handover." }, { status: 409 });
         }
         await connection.commit();
         return NextResponse.json({ ok: true });

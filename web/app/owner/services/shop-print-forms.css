@@ -3,21 +3,114 @@
   gap: 0.75rem;
 }
 
-.shop-print-check, .shop-print-actions, .shop-preset-list li {
+.shop-order-availability {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin: 12px 0;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.shop-order-availability h3 { font-size: 15px; font-weight: 650; }
+.shop-order-availability p { color: var(--qp-muted); font-size: 14px; }
+.shop-order-availability button { min-height: 44px; }
+.shop-order-availability [role="alert"] { flex: 1 1 100%; }
+
+.shop-priority-form { margin-top: 16px; }
+
+.shop-print-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid var(--qp-panel-border);
+  border-radius: var(--qp-control-radius);
+  background: var(--qp-surface);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.shop-print-switch:has(input:disabled) { opacity: .65; cursor: default; }
+
+.shop-print-track {
+  display: flex;
+  align-items: center;
+  flex: none;
+  width: 42px;
+  height: 24px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--qp-muted);
+  transition: background-color var(--qp-fast);
+}
+
+.shop-print-track::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: var(--paper);
+  transition: transform var(--qp-fast);
+}
+
+.shop-print-switch input:checked + .shop-print-track { background: var(--green); }
+.shop-print-switch input:checked + .shop-print-track::before { transform: translateX(18px); }
+.shop-print-switch input:focus-visible + .shop-print-track { outline: 2px solid var(--green-dark); outline-offset: 3px; }
+
+.shop-priority-fee { display: grid; gap: 5px; width: min(100%, 13rem); font-size: 14px; font-weight: 600; }
+.shop-priority-fee input { font-weight: 400; font-variant-numeric: tabular-nums; }
+
+.shop-print-actions, .shop-preset-list li {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 0.5rem;
 }
 
-.shop-hours-day, .shop-print-fields {
+.shop-print-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr));
   align-items: center;
   gap: 0.5rem;
 }
 
-.shop-hours-day input[type="time"] {
+.shop-hours-day {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--qp-control-radius);
+}
+
+.shop-hours-day .shop-print-switch {
+  flex: 1 1 9.25rem;
+  min-height: 44px;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+}
+
+.shop-hours-time-fields {
+  display: grid;
+  flex: 1 1 13rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.shop-hours-closed { color: var(--qp-muted); font-size: 14px; }
+
+.shop-hours-day input[type="time"],
+.shop-priority-fee input {
   width: 100%;
   min-width: 0;
   min-height: 44px;
@@ -47,14 +140,6 @@
 }
 
 @media (max-width: 620px) {
-  .shop-hours-day {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    padding: 8px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-  }
-
-  .shop-hours-day:has(input[type="time"]) > label { grid-column: 1 / -1; }
   .shop-print-actions > button, .shop-preset-list button { min-height: 44px; }
   .shop-print-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

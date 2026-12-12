@@ -10,15 +10,15 @@ function printFilename(file: File) {
   return file.name.replace(/\.[^.]+$/, "") + ".pdf";
 }
 
-export async function preparePrintUpload(file: File, extension: string, signal: AbortSignal): Promise<File> {
-  if (extension === ".pdf") return file;
+export async function preparePrintUpload(file: File, extension: string, signal: AbortSignal): Promise<{ file: File; thumbnail?: string }> {
+  if (extension === ".pdf") return { file };
   if (extension === ".docx") {
     const response = await fetch("/api/orders/prepare-word", { method: "POST", body: file, signal });
     if (!response.ok) {
       const details = await response.json().catch(() => null);
       throw new Error(details?.error ?? "Word conversion is unavailable. Try uploading a PDF.");
     }
-    return new File([await response.blob()], printFilename(file), { type: "application/pdf" });
+    return { file: new File([await response.blob()], printFilename(file), { type: "application/pdf" }) };
   }
 
   try {
@@ -28,6 +28,7 @@ export async function preparePrintUpload(file: File, extension: string, signal: 
     if (!expected.every((value, index) => signature[index] === value)) throw new Error("Invalid image");
     const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
     let image: Blob;
+    let thumbnail: string | undefined;
     try {
       const scale = Math.min(1, 4200 / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement("canvas");
@@ -36,6 +37,15 @@ export async function preparePrintUpload(file: File, extension: string, signal: 
       const context = canvas.getContext("2d");
       if (!context) throw new Error("Image drawing is unavailable");
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const thumb = document.createElement("canvas");
+      const thumbScale = Math.min(1, 96 / Math.max(canvas.width, canvas.height));
+      thumb.width = Math.max(1, Math.round(canvas.width * thumbScale));
+      thumb.height = Math.max(1, Math.round(canvas.height * thumbScale));
+      const thumbContext = thumb.getContext("2d");
+      if (thumbContext) {
+        thumbContext.drawImage(canvas, 0, 0, thumb.width, thumb.height);
+        thumbnail = thumb.toDataURL("image/webp", .75);
+      }
       image = await new Promise<Blob>((resolve, reject) => {
         canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Image encoding failed")), png ? "image/png" : "image/jpeg", 0.96);
       });
@@ -51,7 +61,7 @@ export async function preparePrintUpload(file: File, extension: string, signal: 
     const { width, height } = picture.scale(720 / Math.max(picture.width, picture.height));
     const page = pdf.addPage([width, height]);
     page.drawImage(picture, { x: 0, y: 0, width, height });
-    return new File([new Uint8Array(await pdf.save())], printFilename(file), { type: "application/pdf" });
+    return { file: new File([new Uint8Array(await pdf.save())], printFilename(file), { type: "application/pdf" }), thumbnail };
   } catch {
     throw new Error("This image could not be opened. Save it as a JPG or PNG and try again.");
   }

@@ -6,6 +6,7 @@ import type { RowDataPacket } from "mysql2";
 import QPrintBrand from "@/components/qprint-brand";
 import { db } from "@/lib/db";
 import { listPrintShops, summarizePrintRates } from "@/lib/print-shops";
+import { shopBrands } from "@/lib/shop-storefront-data";
 import HomePrintDemo from "./home-print-demo";
 import HomeResumeOrder from "./home-resume-order";
 import HomeShopSearch from "./home-shop-search";
@@ -38,8 +39,9 @@ async function AvailableShops() {
   if (!shops) return <div className="home-shop-message">
     <p role="status">Print shops are temporarily unavailable.</p>
   </div>;
-  return <HomeShopSearch exampleNames={await searchExamples(shops)} shops={shops.map(({ id, name, address, prices, availability }) => ({
-    id, name, address, availability, rates: summarizePrintRates(prices),
+  const [examples, brands] = await Promise.all([searchExamples(shops), shopBrands(shops.map(shop => shop.id))]);
+  return <HomeShopSearch exampleNames={examples} shops={shops.map(({ id, name, address, prices, availability }) => ({
+    id, name, address, availability, brand: brands.get(id), rates: summarizePrintRates(prices),
   }))} />;
 }
 

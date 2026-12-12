@@ -1,8 +1,9 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Image from "next/image";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, Eye, LoaderCircle, Plus, Upload, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Copy, Eye, FileText, ImageIcon, LoaderCircle, Plus, RefreshCw, Upload, X, Zap } from "lucide-react";
 import { bytesPerMB, maxOrderFiles, maxOrderUploadMB, maxPdfFileMB, printPaperSizes, readPrintPageLayouts, type PrintOrientation, type PrintPageLayout } from "@/lib/print-pdf";
 import { formatPageRanges, formatPages, pageNumbers, printColorLabels, printColors, type PrintColor, type PrintColorMode } from "@/lib/print-colors";
 import { paperSize } from "@/lib/print-batch";
@@ -14,41 +15,74 @@ import { paymentDeadline, trackingLifetimeMs } from "@/lib/order-retention";
 import { createOrderReference, orderTrackingPath } from "@/lib/order-tracking";
 import { removeOrderLink, saveOrderLink } from "@/lib/saved-order-link";
 import type { OrderResult } from "./order-confirmation";
+import ShopBadge, { type ShopBadgeProps } from "@/components/shop-badge";
 import GoogleOrderBackup from "./google-order-backup";
 import OrderSelect from "./order-select";
 import PagesDialog, { type PageSelection } from "./pages-dialog";
+import CopyFileSettings from "./copy-file-settings";
 import { acceptedUploadTypes, preparePrintUpload, uploadExtension } from "./prepare-upload";
 import { usePdfColorDetection } from "./use-pdf-color-detection";
 
 const DocumentPreview = dynamic(() => import("./document-preview"), { ssr: false });
 const PrintEstimates = dynamic(() => import("./print-estimates"));
-const PrintPreview = dynamic(() => import("./print-preview"));
 const OrderConfirmation = dynamic(() => import("./order-confirmation"), {
   loading: () => <p className="shop-list-message" role="status">Loading your QR code…</p>,
 });
 const driveClientId = process.env.NEXT_PUBLIC_GOOGLE_DRIVE_CLIENT_ID?.trim();
 
-type DocumentItem = { id: string; source: File; file: File; pageCount: number; pageLayouts: PrintPageLayout[] } & PageSelection;
-type UploadEntry = { id: string; source: File } & (
-  { status: "pending"; extension: string; savedSettings?: BackupFileSettings } | { status: "ready"; item: DocumentItem } | { status: "failed"; error: string }
+type DocumentItem = { id: string; source: File; file: File; thumbnail?: string; pageCount: number; pageLayouts: PrintPageLayout[] } & PageSelection;
+type UploadEntry = { id: string; source: File; replacementPages?: PageSelection["pageRanges"] } & (
+  { status: "pending"; extension: string; savedRanges?: PageSelection["pageRanges"] } | { status: "ready"; item: DocumentItem } | { status: "failed"; error: string }
 );
 type PageOverrides = Record<string, Record<number, PrintColor>>;
 type OrderSubmission = { form: FormData; trackingPath: string; saved: boolean };
-const printModes = ["automatic", ...printColors] as const;
+const defaultPrintSettings: DriveBackupInput["settings"] = { paper: null, orientation: null, copies: 1, mode: "automatic" };
 const commonPaperSizes = ["A4", "Short", "Long", "Letter", "Legal"];
 const paperOptions = [
   { value: "", label: "Automatic" },
   ...[...commonPaperSizes, ...printPaperSizes.filter((size) => !commonPaperSizes.includes(size))].map((size) => ({ value: size, label: size })),
 ];
-const layoutOptions = [{ value: "portrait", label: "Portrait" }, { value: "landscape", label: "Landscape" }] as const;
-const automaticLayoutOptions = [{ value: "", label: "Automatic" }, ...layoutOptions] as const;
-const inheritOption = { value: "inherit", label: "Use batch setting" } as const;
-type PrintMode = typeof printModes[number];
+const layoutOptions = [{ value: "", label: "Automatic" }, { value: "portrait", label: "Portrait" }, { value: "landscape", label: "Landscape" }] as const;
 type FilePrintChoices = BackupFileChoices;
-const modeOptions = printModes.map((value) => ({ value, label: value === "automatic" ? "Automatic" : printColorLabels[value] }));
+const modeOptions = (["automatic", ...printColors] as const).map((value) => ({ value, label: value === "automatic" ? "Automatic" : printColorLabels[value] }));
+const money = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
+
+function checkFileAtShop(shop: PrintShop, papers: string[], colors: PrintColor[]) {
+  const runs = countPrintSheets(planPaperRuns(papers), colors);
+  const printer = shop.live?.printer;
+  if (printer && !printer.color && colors.includes("colored")) return { message: `${shop.name}’s printer reports black & white support only.` };
+
+  const unsupportedPapers = runs.filter(({ paper }) => printer && !printer.paperSizes.includes(paper)).map(({ paper }) => paper);
+  const missingPrice = estimateShopPrintTotal(shop, runs, false) === null;
+  if (!unsupportedPapers.length && !missingPrice) return null;
+  const alternative = paperOptions.find(({ value }) => {
+    if (!value || papers.every((paper) => paperSize(paper) === paperSize(value))) return false;
+    const candidate = countPrintSheets(planPaperRuns(papers.map(() => value)), colors);
+    return printerSupportsEstimate(shop, candidate) && estimateShopPrintTotal(shop, candidate, false) !== null;
+  })?.value;
+  return {
+    message: unsupportedPapers.length ? `${shop.name}’s printer doesn’t report support for ${unsupportedPapers.join(", ")}.`
+      : `${shop.name} has no listed price for this file’s settings.`,
+    alternative,
+  };
+}
+
+function queueFile(id: string, source: File, savedRanges?: PageSelection["pageRanges"], replacementPages?: PageSelection["pageRanges"]): UploadEntry {
+  const entry = { id, source, replacementPages };
+  const extension = uploadExtension(source.name);
+  if (!extension) return { ...entry, status: "failed", error: "Choose a PDF, Word (.docx), JPG, or PNG file." };
+  if (source.size < 1 || source.size > maxPdfFileMB * bytesPerMB) {
+    return { ...entry, status: "failed", error: `File must be between 1 byte and ${maxPdfFileMB} MB.` };
+  }
+  return { ...entry, status: "pending", extension, savedRanges };
+}
 
 function selectedPages(ranges: PageSelection["pageRanges"]) {
   return ranges.reduce((total, range) => total + range.end - range.start + 1, 0);
+}
+
+function validCopyCount(count: number) {
+  return Number.isInteger(count) && count >= 1 && count <= 999;
 }
 
 function describePages(document: DocumentItem) {
@@ -67,30 +101,27 @@ function printDetails(plan: { papers: string[]; copies: number; orientation: Pri
   return [paper, layout, `${plan.copies || "–"} ${plan.copies === 1 ? "copy" : "copies"}`, checking ? "Checking color…" : color].join(" · ");
 }
 
-export default function OrderFlow({ shopId }: { shopId?: number }) {
+export default function OrderFlow({ shopId, badge }: { shopId?: number; badge?: ShopBadgeProps }) {
   const [reviewing, setReviewing] = useState(false);
   const [uploads, setUploads] = useState<UploadEntry[]>([]);
   const uploadsRef = useRef<UploadEntry[]>([]);
-  const [preview, setPreview] = useState<{ fileId: string; page: number } | null>(null);
-  const [choosingPages, setChoosingPages] = useState(false);
+  const [previewFileId, setPreviewFileId] = useState<string | null>(null);
+  const [choosingPagesFor, setChoosingPagesFor] = useState<string | null>(null);
+  const [copyingSettings, setCopyingSettings] = useState(false);
   const [error, setError] = useState("");
   const [uploadLimit, setUploadLimit] = useState("");
-  const [paperChoice, setPaperChoice] = useState<string | null>(null);
   const [fileChoices, setFileChoices] = useState<Record<string, FilePrintChoices>>({});
-  const [editingFile, setEditingFile] = useState<string | null>(null);
-  const [printMode, setPrintMode] = useState<PrintMode>("automatic");
   const [pageOverrides, setPageOverrides] = useState<PageOverrides>({});
-  const [copies, setCopies] = useState(1);
-  const [orientationChoice, setOrientationChoice] = useState<PrintOrientation | null>(null);
   const [priority, setPriority] = useState(false);
   const [shops, setShops] = useState<PrintShop[] | null>();
   const [orderResult, setOrderResult] = useState<OrderResult | null>(null);
-  const [rememberOrder, setRememberOrder] = useState(true);
   const [submission, setSubmission] = useState<OrderSubmission | null>(null);
   const [backupOrder, setBackupOrder] = useState<DriveBackupInput | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const replacementInput = useRef<HTMLInputElement>(null);
+  const replacingFileId = useRef<string | null>(null);
   const nextFileId = useRef(0);
   const readingFiles = useRef(false);
   const submittingOrder = useRef(false);
@@ -98,13 +129,18 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
   const dragDepth = useRef(0);
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const moveFocus = useRef(false);
+  const fileToFocus = useRef<string | null>(null);
   const files = useMemo(() => uploads.flatMap((entry) => entry.status === "ready" ? [entry.item] : []), [uploads]);
+  const previewIndex = files.findIndex(({ id }) => id === previewFileId);
+  const previewFile = files[previewIndex];
+  const selectingPages = files.find(({ id }) => id === choosingPagesFor);
   const pendingCount = uploads.filter(({ status }) => status === "pending").length;
   const isReading = pendingCount > 0;
-  const fullPageCount = files.reduce((sum, { pageCount }) => sum + pageCount, 0);
+  const failedCount = uploads.filter(({ status }) => status === "failed").length;
+  const hasMissingFiles = failedCount > 0 || !!uploadLimit;
   const selectedPageCount = files.reduce((sum, document) => sum + selectedPages(document.pageRanges), 0);
   const validPageSelection = files.length > 0 && files.every((item) => item.pageRanges.length > 0);
-  const modes = files.map(({ id }) => fileChoices[id]?.mode ?? printMode);
+  const modes = files.map(({ id }) => fileChoices[id]?.mode ?? defaultPrintSettings.mode);
   const defaults: Record<string, PrintColor> = Object.fromEntries(files.map(({ id }, index) => [id, modes[index] === "automatic" ? "black_white" : modes[index]]));
   const selectedPagesByFile = useMemo(() => files.map((item) => pageNumbers(item.pageRanges)), [files]);
   const { colors: detectedColors, checking: checkingColors, incomplete: incompleteColors } = usePdfColorDetection(
@@ -122,15 +158,14 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
     const layouts = pages.map((page) => file.pageLayouts[page - 1]);
     const sizes = new Set(layouts.flatMap(({ paper }) => paper ? [paperSize(paper)] : []));
     const fallback = (sizes.size === 1 ? sizes.values().next().value : undefined) ?? "A4";
-    const forcedPaper = choices?.paper ?? paperChoice;
+    const forcedPaper = choices?.paper;
     const orientations = new Set(layouts.flatMap(({ orientation }) => orientation ?? []));
-    const orientation = (choices?.layout ?? orientationChoice) || (orientations.size === 1 ? orientations.values().next().value : undefined) || "portrait";
+    const orientation = choices?.layout || (orientations.size === 1 ? orientations.values().next().value : undefined) || "portrait";
     const colors = pages.map((page) => pagePrintColors[file.id]?.[page] ?? defaults[file.id]);
-    return { papers: layouts.map(({ paper }) => forcedPaper || paper || fallback), orientation, copies: choices?.copies ?? copies, colors,
+    return { papers: layouts.map(({ paper }) => forcedPaper || paper || fallback), orientation, copies: choices?.copies ?? defaultPrintSettings.copies, colors,
       autoPaper: !forcedPaper, usesFallback: !forcedPaper && layouts.some(({ paper }) => !paper) };
   });
   const pagePapers = filePlans.flatMap(({ papers }) => papers);
-  const layoutByPage = filePlans.flatMap(({ papers, orientation }) => papers.map(() => orientation));
   const pageRunSettings = filePlans.flatMap(({ papers, copies, orientation }) => papers.map(() => ({ copies, orientation })));
   const paperRuns = planPaperRuns(pagePapers, pageRunSettings);
   const paper = paperRuns[0]?.paper ?? "A4";
@@ -139,11 +174,16 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
   const orderColor: PrintColorMode = colorCount === 0 ? "black_white" : colorCount === selectedPageCount ? "colored" : "mixed";
   const paperEstimates = countPrintSheets(paperRuns, filePlans.flatMap(({ colors }) => colors));
   const counts = paperEstimates.reduce((total, { pages }) => ({ black_white: total.black_white + pages.black_white, colored: total.colored + pages.colored }), { black_white: 0, colored: 0 });
-  const validCopies = [copies, ...filePlans.map((file) => file.copies)].every((value) => Number.isInteger(value) && value >= 1 && value <= 999);
+  const validCopies = filePlans.every(({ copies }) => validCopyCount(copies));
   const priorityAvailable = Boolean(shops?.some((shop) => shop.availability.open && printerSupportsEstimate(shop, paperEstimates)
     && estimateShopPrintTotal(shop, paperEstimates, true) !== null));
+  const preferredShop = shops?.find(({ id }) => id === shopId);
+  const estimateReady = validPageSelection && validCopies && !checkingColors && !isReading;
+  const estimatedTotal = preferredShop && estimateReady && printerSupportsEstimate(preferredShop, paperEstimates)
+    ? estimateShopPrintTotal(preferredShop, paperEstimates, priority) : null;
+  const showEstimate = shopId !== undefined && files.length > 0;
   useEffect(() => {
-    if (!reviewing) return;
+    if (!reviewing && !showEstimate) return;
     const controller = new AbortController();
     async function loadShops() {
       try {
@@ -158,11 +198,13 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
     }
     void loadShops();
     return () => controller.abort();
-  }, [reviewing]);
+  }, [reviewing, showEstimate]);
   useEffect(() => {
     if (!moveFocus.current) return;
     moveFocus.current = false;
-    stepHeading.current?.focus();
+    const target = fileToFocus.current ? document.getElementById(`uploaded-file-${fileToFocus.current}`) : null;
+    fileToFocus.current = null;
+    (target ?? stepHeading.current)?.focus();
   }, [reviewing, orderResult]);
 
   function goToReview(next: boolean) {
@@ -184,7 +226,6 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
     const signal = fileReadLifetime.current?.signal;
     if (!incoming?.length || !signal || signal.aborted) return;
     setError("");
-    setUploadLimit("");
     let queued = uploadsRef.current.filter(({ status }) => status !== "failed").length;
     const additions: UploadEntry[] = [];
     const restoreChoices: Record<string, FilePrintChoices> = {};
@@ -197,19 +238,15 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
         break;
       }
       const id = String(++nextFileId.current);
-      const extension = uploadExtension(source.name);
-      if (!extension) {
-        additions.push({ id, source, status: "failed", error: "Choose a PDF, Word (.docx), JPG, or PNG file." });
-      } else if (source.size < 1 || source.size > maxPdfFileMB * bytesPerMB) {
-        additions.push({ id, source, status: "failed", error: `File must be between 1 byte and ${maxPdfFileMB} MB.` });
-      } else {
-        const settings = saved?.[index];
+      const settings = saved?.[index];
+      const entry = queueFile(id, source, settings?.pageRanges);
+      additions.push(entry);
+      if (entry.status === "pending") {
         if (settings) {
           restoreChoices[id] = { ...settings.choices, paper: settings.choices.paper === "" || printPaperSizes.includes(settings.choices.paper ?? "")
             ? settings.choices.paper : undefined };
           restoreColors[id] = settings.colors;
         }
-        additions.push({ id, source, status: "pending", extension, savedSettings: settings });
         queued += 1;
       }
     }
@@ -221,14 +258,37 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
     void prepareQueuedFiles(signal);
   }
 
+  function replaceFile(source: File | undefined) {
+    const id = replacingFileId.current;
+    const signal = fileReadLifetime.current?.signal;
+    const entry = uploadsRef.current.find((item) => item.id === id);
+    if (!source || !entry || entry.status === "pending" || !signal || signal.aborted) return;
+    if (entry.status === "failed" && uploadsRef.current.filter(({ status }) => status !== "failed").length >= maxOrderFiles) {
+      setError(`Remove a file before replacing this one. The order limit is ${maxOrderFiles} files.`);
+      return;
+    }
+    setError("");
+    const pages = entry.status === "ready"
+      ? entry.item.pageRangeText !== null ? entry.item.pageRanges : undefined
+      : entry.replacementPages;
+    const replacement = queueFile(entry.id, source, undefined, pages);
+    resetPageColors(entry.id);
+    updateUploads((current) => current.map((item) => item.id === id ? replacement : item));
+    void prepareQueuedFiles(signal);
+  }
+
   function restoreOrder(draft: RestoredDriveOrder) {
     if (uploadsRef.current.length || submittingOrder.current) throw new Error("Start an empty order before restoring saved files.");
     const { paper, orientation, copies, mode } = draft.settings;
-    setPaperChoice(paper && printPaperSizes.includes(paper) ? paper : null);
-    setOrientationChoice(orientation);
-    setCopies(copies);
-    setPrintMode(mode);
-    addFiles(draft.files.map(({ source }) => source), draft.files.map(({ settings }) => settings));
+    addFiles(draft.files.map(({ source }) => source), draft.files.map(({ settings }) => ({
+      ...settings,
+      choices: {
+        paper: settings.choices.paper ?? (paper && printPaperSizes.includes(paper) ? paper : ""),
+        layout: settings.choices.layout ?? orientation ?? "",
+        copies: settings.choices.copies ?? copies,
+        mode: settings.choices.mode ?? mode,
+      },
+    })));
     stepHeading.current?.focus();
   }
 
@@ -240,14 +300,14 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
       while (!signal.aborted) {
         const queued = uploadsRef.current.find(({ status }) => status === "pending");
         if (queued?.status !== "pending") break;
-        const { id, source, extension, savedSettings } = queued;
+        const { id, source, extension, savedRanges, replacementPages } = queued;
         let result: UploadEntry;
         try {
           const ready = uploadsRef.current.flatMap((entry) => entry.status === "ready" ? [entry.item] : []);
           if (ready.reduce((sum, item) => sum + item.source.size, source.size) > maxOrderUploadMB * bytesPerMB) {
             throw new Error(`This file would exceed the ${maxOrderUploadMB} MB total upload limit.`);
           }
-          const file = await preparePrintUpload(source, extension, signal);
+          const { file, thumbnail } = await preparePrintUpload(source, extension, signal);
           if (signal.aborted) return;
           if (file.size < 1 || file.size > maxPdfFileMB * bytesPerMB || ready.reduce((sum, item) => sum + item.file.size, file.size) > maxOrderUploadMB * bytesPerMB) {
             throw new Error("The prepared pages are too large. Use a smaller file or split the batch.");
@@ -262,14 +322,14 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
           const pageLayouts = await readPrintPageLayouts(parsed);
           if (signal.aborted) return;
           if (extension !== ".pdf" && extension !== ".docx") pageLayouts.forEach((layout) => { layout.paper = null; });
-          const savedRanges = savedSettings?.pageRanges;
-          const pageRangeText = savedRanges && (savedRanges.length !== 1 || savedRanges[0].start !== 1 || savedRanges[0].end !== pageCount)
-            ? formatPageRanges(savedRanges) : null;
-          const pageRanges = savedRanges ? (savedRanges.every(({ end }) => end <= pageCount) ? savedRanges : []) : [{ start: 1, end: pageCount }];
-          result = { id, source, status: "ready", item: { id, source, file, pageCount, pageRanges, pageRangeText, pageLayouts } };
+          const previousPages = replacementPages ?? savedRanges;
+          const pageRanges = previousPages ? (previousPages.every(({ end }) => end <= pageCount) ? previousPages : []) : [{ start: 1, end: pageCount }];
+          const allPages = pageRanges.length === 1 && pageRanges[0].start === 1 && pageRanges[0].end === pageCount;
+          const pageRangeText = allPages ? null : formatPageRanges(pageRanges);
+          result = { id, source, status: "ready", item: { id, source, file, thumbnail, pageCount, pageRanges, pageRangeText, pageLayouts } };
         } catch (failure) {
           if (signal.aborted) return;
-          result = { id, source, status: "failed", error: failure instanceof Error ? failure.message : "This file could not be prepared." };
+          result = { id, source, replacementPages: replacementPages ?? savedRanges, status: "failed", error: failure instanceof Error ? failure.message : "This file could not be prepared." };
         }
         updateUploads((current) => current.map((entry) => entry.id === id ? result : entry));
       }
@@ -278,10 +338,14 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
     }
   }
 
-  function reviewOrder() {
-    if (!files.length) return setError("Upload at least one file to continue.");
+  function reviewOrder(allowMissing: boolean) {
+    if (!files.length || isReading || (hasMissingFiles && !allowMissing)) return;
     if (!validPageSelection) return setError("Choose valid pages for each file.");
-    if (!validCopies) return setError("Copies must be a whole number between 1 and 999.");
+    if (!validCopies) {
+      document.getElementById(`copies-${files[filePlans.findIndex(({ copies }) => !validCopyCount(copies))].id}`)?.focus();
+      return;
+    }
+    if (allowMissing) setUploadLimit("");
     goToReview(true);
   }
 
@@ -300,7 +364,7 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
         form.set("orderReference", JSON.stringify(reference));
         form.set("paperSize", paper);
         form.set("colorMode", orderColor);
-        form.set("copies", String(copies));
+        form.set("copies", String(filePlans[0].copies));
         form.set("orientation", filePlans[0].orientation);
         form.set("printType", priority ? "priority" : "standard");
         form.set("pageRanges", JSON.stringify(files.map((document) => document.pageRanges)));
@@ -310,12 +374,10 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
         for (const document of files) form.append("documents", document.file, document.file.name);
 
         let saved = false;
-        if (rememberOrder) {
-          try {
-            saveOrderLink(trackingPath, new Date(paymentDeadline(new Date()).getTime() + trackingLifetimeMs).toISOString(), { pending: true });
-            saved = true;
-          } catch { /* Checkout still works when the browser blocks storage. */ }
-        }
+        try {
+          saveOrderLink(trackingPath, new Date(paymentDeadline(new Date()).getTime() + trackingLifetimeMs).toISOString(), { pending: true });
+          saved = true;
+        } catch { /* Checkout still works when the browser blocks storage. */ }
         attempt = { form, trackingPath, saved };
         setSubmission(attempt);
       }
@@ -341,7 +403,7 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
       }
       if (driveClientId) setBackupOrder({
         jobCode: created.jobCode, qrToken: created.qrToken, expiresAt: created.expiresAt,
-        settings: { paper: paperChoice, orientation: orientationChoice, copies, mode: printMode },
+        settings: defaultPrintSettings,
         files: files.map(({ id, source, pageCount, pageRanges }) => ({ source, settings: {
           pageCount, pageRanges, choices: fileChoices[id] ?? {}, colors: pageOverrides[id] ?? {},
         } })),
@@ -355,11 +417,6 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
       submittingOrder.current = false;
       setIsSubmitting(false);
     }
-  }
-
-  function changePrintMode(mode: PrintMode) {
-    setPrintMode(mode);
-    setError("");
   }
 
   function markPageColor(fileId: string, pages: number[], mode: PrintColor) {
@@ -382,15 +439,10 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
   function startOver() {
     goToReview(false);
     updateUploads(() => []);
-    setPreview(null);
-    setChoosingPages(false);
-    setPaperChoice(null);
+    setPreviewFileId(null);
+    setChoosingPagesFor(null);
     setFileChoices({});
-    setEditingFile(null);
-    setPrintMode("automatic");
     setPageOverrides({});
-    setCopies(1);
-    setOrientationChoice(null);
     setPriority(false);
     setOrderResult(null);
     setBackupOrder(null);
@@ -402,12 +454,7 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
     setError("");
     updateUploads((current) => current.map((entry) => entry.status === "ready" && selections[entry.id]
       ? { ...entry, item: { ...entry.item, ...selections[entry.id] } } : entry));
-    setChoosingPages(false);
-  }
-
-  function previewFile(item: DocumentItem, page: number, trigger: HTMLButtonElement) {
-    trigger.focus({ preventScroll: true });
-    setPreview({ fileId: item.id, page });
+    setChoosingPagesFor(null);
   }
 
   function removeFile(id: string) {
@@ -417,7 +464,6 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
       delete kept[id];
       return kept;
     });
-    if (editingFile === id) setEditingFile(null);
     setPageOverrides((previous) => {
       const kept = { ...previous };
       delete kept[id];
@@ -428,6 +474,18 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
   function editFile(id: string, changes: FilePrintChoices) {
     setError("");
     setFileChoices((previous) => ({ ...previous, [id]: { ...previous[id], ...changes } }));
+    if (changes.mode !== undefined) resetPageColors(id);
+  }
+
+  function copySettings(sourceId: string, targetIds: string[]) {
+    const choices = fileChoices[sourceId] ?? {};
+    if (!validCopyCount(choices.copies ?? defaultPrintSettings.copies)) {
+      setError("Enter a valid copy count for the source file before copying its settings.");
+    } else {
+      setError("");
+      setFileChoices((previous) => ({ ...previous, ...Object.fromEntries(targetIds.map((id) => [id, { ...choices }])) }));
+    }
+    setCopyingSettings(false);
   }
 
   useEffect(() => {
@@ -442,7 +500,13 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
       const colored = colorPlan[index];
       return <div className="review-file" key={item.id}>
         <span title={item.source.name}>{item.source.name}</span>
-        <strong>{describePages(item)}</strong>
+        <div className="review-file-actions">
+          <strong>{describePages(item)}</strong>
+          {!orderResult && !submission && <button type="button" className="flow-button" aria-label={`Edit ${item.source.name}`} onClick={() => {
+            fileToFocus.current = item.id;
+            goToReview(false);
+          }}>Edit file</button>}
+        </div>
         <small className="review-print-details">{printDetails(filePlans[index], checkingColors)}</small>
         {!checkingColors && colored.length > 0 && colored.length < selectedPagesByFile[index].length && <small className="review-print-details">
           Color pages {formatPages(colored)}
@@ -452,6 +516,7 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
   </div>;
   return (
     <>
+      {badge && !orderResult && <ShopBadge {...badge} />}
       {driveClientId && <GoogleOrderBackup clientId={driveClientId} order={backupOrder} canRestore={step === 0 && uploads.length === 0} onRestore={restoreOrder} />}
       <ol className="order-flow-steps" aria-label="Print progress" role="list">
         {["Documents", "Review", "QR code"].map((label, index) => <li key={label} aria-current={index === step ? "step" : undefined} data-complete={index < step || undefined}>
@@ -480,12 +545,22 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
               }}>
             <div className="card-heading">
               <h2 ref={stepHeading} tabIndex={-1}>{uploads.length ? "Documents" : "Upload files"}</h2>
-              {uploads.length > 0 && <button className="flow-button" type="button" onClick={() => fileInput.current?.click()}>
-                <Plus size={16} aria-hidden="true" /> Add files
-              </button>}
+              {uploads.length > 0 && <div className="document-heading-actions">
+                {files.length > 2 && <button className="flow-button" type="button" aria-haspopup="dialog" onClick={() => setCopyingSettings(true)}>
+                  <Copy size={16} aria-hidden="true" /> Copy settings
+                </button>}
+                <button className="flow-button" type="button" onClick={() => fileInput.current?.click()}>
+                  <Plus size={16} aria-hidden="true" /> Add files
+                </button>
+              </div>}
             </div>
             <input ref={fileInput} type="file" accept={acceptedUploadTypes} multiple hidden onChange={(event) => {
               addFiles(event.currentTarget.files);
+              event.currentTarget.value = "";
+            }} />
+            <input ref={replacementInput} type="file" accept={acceptedUploadTypes} hidden onChange={(event) => {
+              replaceFile(event.currentTarget.files?.[0]);
+              replacingFileId.current = null;
               event.currentTarget.value = "";
             }} />
             {uploads.length === 0 && <div className="upload-zone" data-dragging={isDragging || undefined}>
@@ -499,103 +574,90 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
             {uploads.length > 0 && <ul className="uploaded-files" aria-label="Uploaded files" role="list">
               {uploads.map((entry) => {
                 const item = entry.status === "ready" ? entry.item : undefined;
-                return <li className="uploaded-file" key={entry.id} data-upload-state={entry.status}>
+                const FileIcon = /\.(?:jpe?g|png)$/i.test(entry.source.name) ? ImageIcon : FileText;
+                const choices = fileChoices[entry.id];
+                const copies = choices?.copies ?? defaultPrintSettings.copies;
+                const sheets = item && validCopyCount(copies) ? selectedPages(item.pageRanges) * copies : null;
+                const plan = filePlans[files.findIndex(({ id }) => id === entry.id)];
+                const paperLabel = plan?.papers.length ? [...new Set(plan.papers)].join(" / ") : null;
+                const orientationLabel = plan?.orientation === "landscape" ? "Landscape" : "Portrait";
+                const checkingFileColors = checkingColors && (choices?.mode ?? "automatic") === "automatic";
+                const colored = plan?.colors.filter((color) => color === "colored").length ?? 0;
+                const colorLabel = checkingFileColors ? "Checking colors…" : colored && colored < (plan?.colors.length ?? 0)
+                  ? `${colored} color, ${plan.colors.length - colored} black & white` : printColorLabels[colored ? "colored" : "black_white"];
+                const automatic = !choices?.paper || !choices?.layout || (choices.mode ?? "automatic") === "automatic";
+                const showResolvedSettings = automatic || Object.keys(pageOverrides[entry.id] ?? {}).length > 0;
+                const fit = preferredShop && plan?.papers.length && !checkingFileColors ? checkFileAtShop(preferredShop, plan.papers, plan.colors) : null;
+                return <li className="uploaded-file" id={`uploaded-file-${entry.id}`} tabIndex={-1} key={entry.id} data-upload-state={entry.status}>
                   <div className="uploaded-file-main">
+                    <span className="uploaded-file-icon">{item?.thumbnail
+                      ? <Image src={item.thumbnail} alt="" width={36} height={36} loading="lazy" unoptimized />
+                      : <FileIcon size={20} aria-hidden="true" />}</span>
                     <div className="uploaded-file-info"><strong>{entry.source.name}</strong>
-                      {item && <small>{item.pageCount} {item.pageCount === 1 ? "page" : "pages"}</small>}
+                      {item && <small>{describePages(item)}{sheets ? ` · ${sheets} ${sheets === 1 ? "sheet" : "sheets"}` : ""}</small>}
                       {entry.status === "pending" && <small>Preparing…</small>}
                       {entry.status === "failed" && <small className="file-preparation-error" role="alert">{entry.error}</small>}
                     </div>
                     <div className="uploaded-file-actions">
                       {item && <button type="button" className="preview-file-button" aria-haspopup="dialog" aria-label={`Preview ${item.source.name}`}
-                        onClick={(event) => previewFile(item, 1, event.currentTarget)}>
+                        onClick={(event) => {
+                          event.currentTarget.focus({ preventScroll: true });
+                          setPreviewFileId(item.id);
+                        }}>
                         <Eye size={17} aria-hidden="true" /> <span>Preview</span>
                       </button>}
+                      {entry.status !== "pending" && <button type="button" className="preview-file-button file-replace-button" title="Replace file"
+                        aria-label={`Replace ${entry.source.name}`} onClick={() => {
+                          replacingFileId.current = entry.id;
+                          replacementInput.current?.click();
+                        }}><RefreshCw size={16} aria-hidden="true" /><span>Replace</span></button>}
                       {entry.status === "pending" ? <LoaderCircle className="motion-safe:animate-spin" size={18} aria-hidden="true" /> :
                         <button type="button" className="remove-file-button" aria-label={`Remove ${entry.source.name}`} onClick={() => removeFile(entry.id)}><X size={16} aria-hidden="true" /></button>}
                     </div>
                   </div>
+                  {item && <div className="file-print-settings" role="group" aria-label={`Print settings for ${item.source.name}`}>
+                    <div className="file-print-fields">
+                      <OrderSelect label="Paper size" accessibleLabel={`Paper size for ${item.source.name}`} options={paperOptions}
+                        value={choices?.paper ?? ""} onChange={(paper) => editFile(item.id, { paper })} />
+                      <OrderSelect label="Orientation" accessibleLabel={`Orientation for ${item.source.name}`} options={layoutOptions}
+                        value={choices?.layout ?? ""} onChange={(layout) => editFile(item.id, { layout })} />
+                      <OrderSelect label="Print mode" accessibleLabel={`Print mode for ${item.source.name}`} options={modeOptions}
+                        value={choices?.mode ?? defaultPrintSettings.mode} onChange={(mode) => editFile(item.id, { mode })} />
+                      <div className="settings-group">
+                        <label className="field-label" htmlFor={`copies-${item.id}`}>Copies</label>
+                        <input id={`copies-${item.id}`} type="number" min={1} max={999} step={1} inputMode="numeric"
+                          aria-label={`Copies for ${item.source.name}`} value={copies || ""} aria-invalid={!validCopyCount(copies)}
+                          aria-describedby={validCopyCount(copies) ? undefined : `copies-help-${item.id}`}
+                          onChange={(event) => editFile(item.id, { copies: Number(event.target.value) })} />
+                        {!validCopyCount(copies) && <p className="inline-error" id={`copies-help-${item.id}`}>Use 1–999 copies.</p>}
+                      </div>
+                    </div>
+                    {paperLabel && showResolvedSettings && <p className="file-resolved-settings">{paperLabel} · {orientationLabel} · {colorLabel}</p>}
+                    {!paperLabel && <p className="inline-error">Choose pages to print from this file.</p>}
+                    {fit && <div className="file-shop-warning">
+                      <p>{fit.message}</p>
+                      {fit.alternative && <button className="flow-button" type="button" onClick={() => editFile(item.id, { paper: fit.alternative })}>Use {fit.alternative}</button>}
+                    </div>}
+                    {(item.pageCount > 1 || !item.pageRanges.length) && <div className="file-print-actions">
+                      <button className="flow-button" type="button" aria-haspopup="dialog" aria-label={`Choose pages for ${item.source.name}`}
+                        onClick={(event) => {
+                          event.currentTarget.focus({ preventScroll: true });
+                          setChoosingPagesFor(item.id);
+                        }}>Choose pages</button>
+                    </div>}
+                  </div>}
                 </li>;
               })}
             </ul>}
+            {files.length > 0 && colorStatus}
           </div>}
 
-          {!reviewing && files.length > 0 && <section className="order-pages" aria-labelledby="order-pages-title">
-            <div>
-              <h3 id="order-pages-title">Pages to print</h3>
-              <p>{validPageSelection && fullPageCount === 1 ? "Page 1" : selectedPageCount === fullPageCount ? `All ${fullPageCount} pages` : `${selectedPageCount} of ${fullPageCount} pages selected`}</p>
-            </div>
-            {(fullPageCount > 1 || !validPageSelection) && <button className="flow-button" type="button" aria-haspopup="dialog" disabled={isReading} onClick={(event) => {
-              event.currentTarget.focus({ preventScroll: true });
-              setChoosingPages(true);
-            }}>Choose pages</button>}
-          </section>}
+          {selectingPages && <PagesDialog files={[selectingPages]} onApply={applyPages} onClose={() => setChoosingPagesFor(null)} />}
+          {copyingSettings && <CopyFileSettings files={files} onApply={copySettings} onClose={() => setCopyingSettings(false)} />}
 
-          {choosingPages && <PagesDialog files={files} onApply={applyPages} onClose={() => setChoosingPages(false)} />}
-
-          {preview && <DocumentPreview files={files} initialFile={preview.fileId} initialPage={preview.page}
+          {previewFile && <DocumentPreview file={previewFile} papers={filePlans[previewIndex].papers} orientation={filePlans[previewIndex].orientation}
             colors={pagePrintColors} defaultColors={defaults} checkingColors={checkingColors}
-            pageOverrides={pageOverrides} onColor={markPageColor} onReset={resetPageColors} onClose={() => setPreview(null)} />}
-
-          {!reviewing && files.length > 0 && <section className="order-settings" aria-labelledby="order-settings-title">
-            <h3 id="order-settings-title">Print settings</h3>
-            {files.length > 1 && <h4 className="batch-defaults-title">Batch defaults</h4>}
-            <div className="settings-grid">
-              <OrderSelect label="Paper size" options={paperOptions}
-                value={paperChoice ?? ""} onChange={(size) => setPaperChoice(size || null)} />
-              <OrderSelect label="Layout" options={automaticLayoutOptions} value={orientationChoice ?? ""} onChange={(value) => setOrientationChoice(value || null)} />
-              <div className="settings-group">
-                <label className="field-label" htmlFor="copies">Copies</label>
-                <input id="copies" type="number" min="1" max="999" step="1" value={copies || ""} onChange={(event) => setCopies(Number(event.target.value))} />
-              </div>
-            </div>
-            <fieldset className="settings-group color-choices">
-              <legend className="field-label">Print mode</legend>
-              <div className="choice-row">
-                {printModes.map((mode) => <button type="button" key={mode} className={`choice-chip ${printMode === mode ? "chosen" : ""}`}
-                  aria-pressed={printMode === mode} onClick={() => changePrintMode(mode)}>
-                  <strong>{mode === "automatic" ? "Automatic" : printColorLabels[mode]}</strong>
-                </button>)}
-              </div>
-            </fieldset>
-            {(files.length > 1 || Object.values(fileChoices).some((choice) => Object.values(choice).some((value) => value !== undefined))) &&
-              <ul className="file-print-settings" aria-label="Settings by file" role="list">
-                {files.map((item, index) => {
-                  const plan = filePlans[index];
-                  const choices = fileChoices[item.id];
-                  const open = editingFile === item.id;
-                  return <li className="file-print-setting" key={item.id}>
-                    <div className="file-print-setting-heading">
-                      <div><strong>{item.source.name}</strong><p>{printDetails(plan, checkingColors)}</p></div>
-                      <button className="flow-button" type="button" aria-expanded={open} aria-controls={`print-settings-${item.id}`} aria-label={`Settings for ${item.source.name}`}
-                        onClick={() => setEditingFile(open ? null : item.id)}>Edit</button>
-                    </div>
-                    <div id={`print-settings-${item.id}`} hidden={!open}>
-                      {open && <div className="settings-grid file-print-fields">
-                        <OrderSelect label="Paper size" accessibleLabel={`Paper size for ${item.source.name}`} options={[inheritOption, ...paperOptions]}
-                          value={choices?.paper ?? "inherit"} onChange={(value) => editFile(item.id, { paper: value === "inherit" ? undefined : value })} />
-                        <OrderSelect label="Layout" accessibleLabel={`Layout for ${item.source.name}`} options={[inheritOption, ...automaticLayoutOptions]}
-                          value={choices?.layout ?? "inherit"} onChange={(value) => editFile(item.id, { layout: value === "inherit" ? undefined : value })} />
-                        <div className="settings-group">
-                          <label className="field-label" htmlFor={`copies-${item.id}`}>Copies</label>
-                          <input id={`copies-${item.id}`} type="number" min={1} max={999} step={1} placeholder={String(copies)}
-                            aria-label={`Copies for ${item.source.name}`} value={choices?.copies ?? ""}
-                            onChange={(event) => editFile(item.id, { copies: event.target.value === "" ? undefined : Number(event.target.value) })} />
-                        </div>
-                        <OrderSelect label="Print mode" accessibleLabel={`Print mode for ${item.source.name}`} options={[inheritOption, ...modeOptions]}
-                          value={choices?.mode ?? "inherit"} onChange={(value) => editFile(item.id, { mode: value === "inherit" ? undefined : value })} />
-                      </div>}
-                    </div>
-                  </li>;
-                })}
-              </ul>}
-            {files.length === 1 && <p className="pdf-paper-note">{printDetails(filePlans[0], checkingColors)}</p>}
-            {colorStatus}
-            <button className="flow-button page-color-toggle" type="button" aria-haspopup="dialog" disabled={!validPageSelection}
-              onClick={(event) => previewFile(files[0], selectedPagesByFile[0][0], event.currentTarget)}>
-              <Eye size={17} aria-hidden="true" /> Edit page colors
-            </button>
-          </section>}
+            pageOverrides={pageOverrides} onColor={markPageColor} onReset={resetPageColors} onClose={() => setPreviewFileId(null)} />}
 
           {reviewing && !orderResult && <>
             <div className="card-heading">
@@ -619,28 +681,33 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
               </label>
             </fieldset>
             {validCopies && !checkingColors && <PrintEstimates shops={shops} runs={paperEstimates} preferredShopId={shopId} priority={priority} />}
-            <PrintPreview files={files} paper={pagePapers} orientation={layoutByPage} />
-            <label className="remember-order-choice">
-              <input type="checkbox" checked={rememberOrder} disabled={!!submission} onChange={(event) => setRememberOrder(event.target.checked)} />
-              <span><strong>Remember this order in this browser</strong><small>Reopen your QR and tracking if you leave QPrint.</small></span>
-            </label>
           </>}
 
           {orderResult && <>
             <div className="card-heading">
               <h2 ref={stepHeading} tabIndex={-1}>QR code</h2>
             </div>
+            {badge && <ShopBadge {...badge} />}
             <OrderConfirmation order={orderResult} files={files.map(({ source }) => source)} />
             {files.length > 1 && fileSummary}
             {validCopies && <PrintEstimates shops={shops} runs={paperEstimates} preferredShopId={shopId} priority={Boolean(orderResult.priority)} />}
           </>}
 
           {error && <p className="inline-error" role="alert">{error}</p>}
-          <div className="wizard-actions">
+          {!reviewing && hasMissingFiles && <p className="order-missing-files" role="status">
+            {failedCount ? `${failedCount} ${failedCount === 1 ? "file couldn’t" : "files couldn’t"} be prepared. Replace or remove ${failedCount === 1 ? "it" : "them"}, or continue with the files that are ready.`
+              : "Some files were skipped. Continue with the files listed above."}
+          </p>}
+          <div className="wizard-actions" data-mobile-review={!reviewing && files.length > 0 || undefined}>
             {reviewing && !orderResult && !submission && <button type="button" className="flow-button back-button" disabled={isSubmitting} onClick={() => goToReview(false)}><ArrowLeft size={16} aria-hidden="true" /> Back to settings</button>}
-            {!reviewing && <button type="button" className="continue-button" disabled={isReading || !files.length} onClick={reviewOrder}>
-              Review files <ArrowRight size={17} aria-hidden="true" />
-            </button>}
+            {!reviewing && <>
+              {files.length > 0 && <small className="mobile-print-total">{validCopies ? `${counts.black_white + counts.colored} sheets` : "Check copies"}
+                {estimatedTotal !== null && <> · Est. {money.format(estimatedTotal / 100)}</>}</small>}
+              <button type="button" className="continue-button" disabled={isReading || !files.length} onClick={() => reviewOrder(hasMissingFiles)}>
+                {hasMissingFiles && files.length ? `Continue with ${files.length} ${files.length === 1 ? "file" : "files"}` : "Review files"}
+                <ArrowRight size={17} aria-hidden="true" />
+              </button>
+            </>}
             {reviewing && !orderResult && <button type="button" className="continue-button" disabled={isSubmitting || (!submission && (checkingColors || !validPageSelection || !validCopies || (priority && !priorityAvailable)))} onClick={createOrder}>
               {isSubmitting ? <><LoaderCircle className="motion-safe:animate-spin" size={18} aria-hidden="true" /> Creating your QR…</> : <>{submission ? "Retry getting your QR" : "Get QR code"} <ArrowRight size={17} aria-hidden="true" /></>}
             </button>}
@@ -658,6 +725,12 @@ export default function OrderFlow({ shopId }: { shopId?: number }) {
             {validPageSelection && validCopies && !checkingColors && printColors.filter((mode) => counts[mode] > 0).map((mode) => <div className="sidebar-detail" key={mode}>
               <span>{printColorLabels[mode]} sheets</span><b>{counts[mode]}</b>
             </div>)}
+            {showEstimate && <div className="sidebar-estimate">
+              <div className="sidebar-detail sidebar-total"><span>Estimated total</span><b>{estimatedTotal === null ? "–" : money.format(estimatedTotal / 100)}</b></div>
+              <small>{estimatedTotal !== null ? `Final price at the counter${preferredShop ? ` at ${preferredShop.name}` : ""}.`
+                : shops === undefined ? "Checking shop rates…" : !estimateReady ? "Available after your files and settings are ready."
+                : "Estimate unavailable for these settings."}</small>
+            </div>}
           </div>
         </aside>
       </div>

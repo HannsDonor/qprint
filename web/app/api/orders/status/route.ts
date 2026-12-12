@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2";
+import { shopBrands } from "@/lib/shop-storefront-data";
 import { db } from "@/lib/db";
 import { customerQueueProgress } from "@/lib/customer-queue";
 import { matchesToken, readTrackingLink, trackingExpiry } from "@/lib/pickup-order";
@@ -19,10 +20,10 @@ export async function POST(request: Request) {
   }
   try {
     const [rows] = await db.query<(RowDataPacket & {
-      id: number; job_code: string; shop_id: number | null; shop_name: string | null; qr_token_hash: string; status: string; print_type: "standard" | "priority";
+      id: number; job_code: string; shop_id: number | null; shop_name: string | null; contact_number: string | null; qr_token_hash: string; status: string; print_type: "standard" | "priority";
       expires_at: Date | null; created_at: Date; total_price: string; paid_at: Date | null;
       manual_qr_payment?: ManualQrPayment | null;
-    })[]>(`SELECT j.*, s.shop_name
+    })[]>(`SELECT j.*, s.shop_name, s.contact_number
       FROM print_jobs j LEFT JOIN shops s ON s.id = j.shop_id WHERE j.job_code = ? LIMIT 1`, [pickup.jobCode]);
     const order = rows[0];
     const now = Date.now();
@@ -71,6 +72,8 @@ export async function POST(request: Request) {
       return { id, name: original_filename, pages };
     });
     return NextResponse.json({
+      brand: order.shop_id ? (await shopBrands([order.shop_id])).get(order.shop_id) : undefined,
+      shopContact: order.contact_number,
       jobCode: order.job_code, shopName: order.shop_name, total: order.shop_name === null ? null : order.total_price,
       status, notice, editable, ordersAhead, progress, files, priority: order.print_type === "priority", reprintUntil: reuse?.expiresAt.toISOString() ?? null,
       expiresAt: order.expires_at?.toISOString() ?? null,

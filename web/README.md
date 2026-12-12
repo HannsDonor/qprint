@@ -41,7 +41,9 @@ Register the `payment.paid` event on each connected shop's PayMongo account at `
 
 At the counter, look up the order, choose **QR Ph · GCash and banking apps**, then generate its payment QR. It uses the quoted total and lasts five minutes. A verified payment enters the paid queue and updates **Track order**. Cash is confirmed by staff, and unconnected shops can use their current manual GCash QR.
 
-The **Counter scanner** remembers when staff select **Stop scanner**. The camera stays off when they return until they choose **Start camera**. Scanning an order opens **Review payment**. After payment is confirmed, QPrint closes the review and expands that order in the printing queue, ready for the next scan. Use **Hand off to staff** to restrict the counter browser to scanning, payment confirmation, and the paid queue. The owner signs in again to manage shop settings. An idle quote closes after two minutes for cash or five minutes for GCash. Use **Keep quote open** during the warning or **Refresh price** to update a quote without rescanning. When staff choose **GCash**, the shop's saved QR is displayed for the customer. Staff confirm after receiving payment.
+Allow camera access on HTTPS or localhost. The **Scanner** switch in the owner header controls one camera across the dashboard, services, orders, scanner, queue and storefront editor. Turning it off keeps it off until you turn it back on. The customer display and printer setup pages never start the camera. Use **QR scanner** for the camera preview, camera selection, QR image upload or manual entry.
+
+Present a QPrint order QR to open **Review payment** or **Confirm handover** on the current page. Scanning pauses during review. After payment, owners can follow **View in queue** to the paid order on the separate **Printing queue** page. Only restricted counter sessions have an inline queue. An idle quote closes after two minutes for cash or five minutes for GCash. Use **Keep quote open** during the warning or **Refresh price** to update a quote without rescanning. When staff choose **GCash**, the shop's saved QR is displayed for the customer. Staff confirm after receiving payment.
 
 ## Live Windows printer queue
 
@@ -95,7 +97,9 @@ During order review, **Preview on paper** fits the selected pages onto the chose
 
 Run [Apply-QPrintQueueMigration.cmd](scripts/Apply-QPrintQueueMigration.cmd) to apply [migration 012](migrations/012_order_edits_and_shop_settings.sql). Customers can use **Edit order** on their tracking page before payment and keep the same QR. After an edit, refresh any open counter quote before accepting payment. Staff confirm the amount received in cash before the order can print.
 
-Apply [migration 016](migrations/016_shop_storefronts.sql) to enable storefront publishing. The local migration launcher includes it. Owners open **Customize storefront** from the dashboard or **Services & pricing**, preview an accent, layout, images, and shop copy, then select **Publish changes**. The **View live** link opens the public storefront. Customers can also reach it from **View shop** on the home page. Rates and hours come from the shop’s existing settings.
+Apply [migration 016](migrations/016_shop_storefronts.sql) and [migration 017](migrations/017_storefront_studio.sql) before publishing storefronts. The local migration launcher includes both. In **Storefront**, choose a template under **Design**, then use **Sections** to edit the header, upload up to six gallery photos, reorder sections or turn them off. Rates and weekly hours come from **Services & pricing**. The editor saves drafts in the current browser for the current shop revision. **Publish changes** makes the design public.
+
+Under **Share**, publish a custom address and download a QR poster. Generate customer posters on the public domain because the QR includes the current site's address. Previous links and numeric shop addresses continue to work.
 
 Owners set **Shop hours** and **Print presets** in **Services & pricing**. A preset saves paper size, orientation, and color for a PDF print job. Staff choose and apply it before payment. **Orders paused** overrides the schedule for new payments. The paid orders can still print and be collected.
 

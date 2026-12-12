@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, MapPin, Printer, Search } from "lucide-react";
@@ -10,6 +11,7 @@ import HomeShopDialog, { loadHomeShop } from "./home-shop-dialog";
 
 type ShopSummary = {
   id: number;
+  brand?: { logo?: string; accent: string; slug: string };
   name: string;
   address: string;
   rates: { mode: PrintColor; price: number; varies: boolean }[];
@@ -66,14 +68,17 @@ export default function HomeShopSearch({ shops, exampleNames }: { shops: ShopSum
     <div id="home-shop-results">
       {matches.length ? <ul className="home-shop-results" aria-label={search ? "Matching print shops" : "Print shops"} role="list">
         {matches.map((shop) => <li key={shop.id}>
-          <Link className="home-shop-card" ref={shop.id === firstShopId ? firstCard : undefined} href={storefrontPath(shop.id)} aria-label={`View shop: ${shop.name}`}
+          <Link className="home-shop-card" ref={shop.id === firstShopId ? firstCard : undefined} href={storefrontPath(shop.id, shop.brand?.slug)} aria-label={`View shop: ${shop.name}`}
             onPointerEnter={() => loadHomeShop(shop.id)} onFocus={() => loadHomeShop(shop.id)}
             aria-describedby={shop.rates.length ? `shop-location-${shop.id} shop-rates-${shop.id}` : `shop-location-${shop.id}`} prefetch={false} onNavigate={(event) => {
               event.preventDefault();
               setSelection({ shop, load: loadHomeShop(shop.id) });
             }}>
             <div className="home-shop-info">
-              <span className="home-shop-mark"><Printer size={21} aria-hidden="true" /></span>
+              <span className="home-shop-mark" style={shop.brand ? { borderColor: shop.brand.accent, background: shop.brand.logo ? "white" : shop.brand.accent + "15" } : undefined}>
+                {shop.brand?.logo ? <Image unoptimized src={shop.brand.logo} width={36} height={36} style={{ width: 36, height: 36, objectFit: "contain", borderRadius: 8 }} alt="" />
+                  : <Printer size={21} aria-hidden="true" />}
+              </span>
               <div className="home-shop-details">
                 <h3>{shop.name}</h3>
                 <div id={`shop-location-${shop.id}`}>

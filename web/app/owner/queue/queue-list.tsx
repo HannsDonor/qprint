@@ -93,15 +93,16 @@ function QueueOrderDetails({ job, counter, available, canPrint, onChange }: { jo
   const settings = job.settings;
   const colorLabel = settings && (printColorLabels[settings.color as PrintColorMode] ?? settings.color);
   const dispatch = job.dispatch;
-  const retry = !job.print && dispatch && ["failed", "review", "submitted"].includes(dispatch.state) ? dispatch : undefined;
+  const retry = !job.filesUnavailable && !job.print && dispatch && ["failed", "review", "submitted"].includes(dispatch.state) ? dispatch : undefined;
   const retryRequiresCheck = dispatch?.state !== "failed" || Boolean(job.paperRun);
   const canHold = dispatch?.state === "review" && dispatch.cancellation !== "requested" && dispatch.cancellation !== "canceled"
     && dispatch.held === false && !job.print;
   const canReprint = !job.paperRun && !job.print && job.files.some((file) => file.ranges.length > 0) && (job.manualLinked || retry);
-  const canLink = !job.paperRun && available.length > 0;
+  const canLink = !job.filesUnavailable && !job.paperRun && available.length > 0;
   const hasPrintOptions = retry || canHold || canReprint || canLink || job.print || dispatch?.error;
   const retryOnly = retry && !canHold && !canReprint && !canLink && !dispatch?.error;
   const advanceRun = job.paperRun && job.paperRun.index + 1 < job.paperRun.total;
+  const canCheckOutput = !job.filesUnavailable || job.status === "printing" || job.manualLinked || job.outputCheck || Boolean(job.print);
 
   async function update(action: "link" | "ready" | "retry" | "hold") {
     if (busy) return;
@@ -135,18 +136,19 @@ function QueueOrderDetails({ job, counter, available, canPrint, onChange }: { jo
     {job.print && printerFixes[job.print.status] && <p role="status">{printerFixes[job.print.status]}</p>}
     {dispatch?.cancellation === "requested" && <p role="status">Waiting for Windows to confirm the cancellation.</p>}
     {(dispatch?.cancellation === "canceled" || dispatch?.cancellation === "unconfirmed") && <p role="status">{dispatch.error}</p>}
-    {(!job.paperRun || job.outputCheck) && <Button className="print-lane-ready" type="button" variant={job.outputCheck ? "default" : "outline"} data-output-check={job.outputCheck || undefined}
+    {job.filesUnavailable && <p>The files are no longer available. Check the printed pages before confirming output.</p>}
+    {canCheckOutput && (!job.paperRun || job.outputCheck) && <Button className="print-lane-ready" type="button" variant={job.outputCheck ? "default" : "outline"} data-output-check={job.outputCheck || undefined}
       disabled={busy || dispatch?.cancellation === "requested" || (dispatch !== undefined && ["requested", "preparing", "sending"].includes(dispatch.state))} onClick={() => void update("ready")}>
-      {advanceRun ? `Confirm ${settings?.paper} pages` : "Mark ready for pickup"}
+      {advanceRun ? `Confirm ${settings?.paper} pages` : "Mark prints ready"}
     </Button>}
     {error && <p className="scanner-error" role="alert">{error}</p>}
     <div className="print-lane-disclosures">
-      <details>
+      {job.files.length > 0 && <details>
         <summary>Files &amp; settings <ChevronDown size={16} aria-hidden="true" /></summary>
         <div className="print-lane-disclosure-body">
           {settings && <p>{settings.paper} · {colorLabel} · {settings.orientation} · {settings.copies} {settings.copies === 1 ? "copy" : "copies"}</p>}
           {!counter && <p>Paid {currency.format(job.totalPrice)}</p>}
-          {job.files.length > 0 ? <ul className="print-lane-files">{job.files.map((file, index) => <li key={file.id}>
+          <ul className="print-lane-files">{job.files.map((file, index) => <li key={file.id}>
             <a className="print-lane-download" href={`/api/owner/queue/file?id=${file.id}`} download><Download size={15} aria-hidden="true" />{counter ? `File ${index + 1}` : file.name}</a>
             {file.ranges.length > 0 && <span>{settings?.color === "mixed"
               ? printColors.flatMap((mode) => {
@@ -154,9 +156,9 @@ function QueueOrderDetails({ job, counter, available, canPrint, onChange }: { jo
                 return ranges.length ? [`${printColorLabels[mode]}: ${formatPages(pageNumbers(ranges))}`] : [];
               }).join(" · ")
               : `Pages ${formatPages(pageNumbers(file.ranges))}`}</span>}
-          </li>)}</ul> : <p>Print files are unavailable or have expired.</p>}
+          </li>)}</ul>
         </div>
-      </details>
+      </details>}
       {hasPrintOptions && <details>
         <summary>{retryOnly ? "Retry print" : "Print options"} <ChevronDown size={16} aria-hidden="true" /></summary>
         <div className="print-lane-disclosure-body">
@@ -342,7 +344,8 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
   const testState = data.printerTest?.state;
   const busyTest = testState === "requested" || testState === "preparing" || testState === "sending";
   const canPrint = Boolean(!error && data.automation && data.printer?.canPrint && !data.printer.switchingTo && data.printer.jobs.length === 0 && data.printer.status === "No issue reported"
-    && !data.queue.some((job) => job.dispatch && (job.dispatch.cancellation === "requested" || ["requested", "preparing", "sending"].includes(job.dispatch.state)))
+    && !data.queue.some((job) => job.dispatch && (job.dispatch.cancellation === "requested" || ["preparing", "sending"].includes(job.dispatch.state)
+      || (job.dispatch.state === "requested" && !job.filesUnavailable)))
     && !busyTest && !sendingTest && !canceling);
   const mixedBlocked = next?.settings?.color === "mixed" && !data.printer?.mixedColor;
   const changePaper = data.activeBatch?.changePaper;
@@ -486,7 +489,6 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
         {rows.map((job) => {
           const isCurrent = job === currentRow;
           if ("spoolId" in job) return <QueueLine key={job.key} marker={isCurrent ? "Now" : ""} title="Other print job" status={printJobStatus(job.status)} print={job} current={isCurrent} />;
-          const document = counter ? null : job.document_name;
           const selected = selectedCode === job.job_code;
           const rowId = `print-order-${job.job_code}`;
           const confirmingRun = selected && job.outputCheck && job.paperRun && job.paperRun.index + 1 < job.paperRun.total;
@@ -494,9 +496,8 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
             key={job.id}
             id={rowId}
             marker={isCurrent ? "Now" : job.position?.toString() ?? ""}
-            title={document || job.job_code}
+            title={job.job_code}
             description={[
-              document ? job.job_code : null,
               job.priority ? "Priority" : null,
               ...(job.paperRun && job.settings ? [job.settings.paper, `Run ${job.paperRun.index + 1} of ${job.paperRun.total}`] : []),
             ].filter(Boolean).join(" · ") || undefined}

@@ -1,9 +1,9 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { ArrowUpRight, ClipboardList, LayoutDashboard, ListOrdered, ScanLine, Settings2, Store } from "lucide-react";
+import { ClipboardList, LayoutDashboard, ListOrdered, ScanLine, Settings2, Store } from "lucide-react";
 import OwnerLogout from "@/components/owner-logout";
+import { ScannerToggle } from "@/app/owner/scanner/scanner";
 import QPrintBrand from "@/components/qprint-brand";
-import ShopStatusToggle from "@/components/shop-status-toggle";
 
 const ownerNav = [
   { key: "dashboard", href: "/owner", label: "Dashboard", shortLabel: "Home", icon: LayoutDashboard },
@@ -14,23 +14,16 @@ const ownerNav = [
   { key: "storefront", href: "/owner/storefront", label: "Storefront", shortLabel: "Storefront", icon: Store },
 ] as const;
 
-export default function OwnerShell({ children, ownerName, shopName, shopActive, active }: {
+export default function OwnerShell({ children, active }: {
   children: ReactNode;
-  ownerName: string;
-  shopName: string;
-  shopActive: boolean;
   active: typeof ownerNav[number]["key"];
 }) {
   return (
     <main className="owner-app">
       <header className="qp-topbar owner-topbar">
-        <QPrintBrand />
-        <div className="owner-shop-context">
-          <div className="owner-shop-identity"><strong>{shopName}</strong><small>{ownerName}</small></div>
-          <ShopStatusToggle initialActive={shopActive} />
-        </div>
+        <QPrintBrand href="/owner" linkLabel="QPrint dashboard" />
         <div className="owner-topbar-actions">
-          <Link href="/" className="qp-nav-action owner-view-site">Public site <ArrowUpRight size={15} aria-hidden="true" /></Link>
+          <ScannerToggle />
           <OwnerLogout />
         </div>
       </header>

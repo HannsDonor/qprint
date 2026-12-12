@@ -26,10 +26,10 @@ export type QueueJob = {
   job_code: string;
   totalPrice: number;
   priority?: boolean;
-  document_name: string | null;
   position: number | null;
   status: "printing" | "queued";
   files: QueueFile[];
+  filesUnavailable?: boolean;
   settings: { paper: string; color: string; copies: number; orientation: string } | null;
   print: WindowsJob | null;
   dispatch?: PrintAttempt & { error: string | null; held?: boolean; reprintPages?: number[] | null };
@@ -71,8 +71,20 @@ export function isActivePrintJob(job: QueueJob) {
   if (job.dispatch?.cancellation === "requested") return true;
   if (job.print !== null && !["Waiting", "Canceled"].includes(job.print.status)) return true;
   if (job.dispatch?.held || job.dispatch?.state === "failed" || job.dispatch?.state === "review") return false;
-  return job.status === "printing"
-    || job.dispatch?.state === "preparing" || job.dispatch?.state === "sending";
+  return job.dispatch?.state === "preparing" || job.dispatch?.state === "sending"
+    || (job.status === "printing" && !job.filesUnavailable);
+}
+
+export function visibleQueueJobs(jobs: QueueJob[], autoBlocker?: QueueJob) {
+  return jobs.flatMap<QueueJob>((job) => {
+    if (!job.filesUnavailable) return [job];
+    // An idle printer can flag an old paper run for checking on reconnect.
+    // Keep only live work and the review that must be resolved to resume auto-print.
+    if (!isActivePrintJob(job) && job.print?.status !== "Waiting" && job !== autoBlocker) return [];
+    // Reader errors can contain filenames.
+    const dispatch = job.dispatch && { ...job.dispatch, error: null, reprintPages: null };
+    return [{ ...job, files: [], dispatch }];
+  });
 }
 
 export function canCancelPrint(attempt: PrintAttempt, printer: PrinterView | null) {
@@ -84,6 +96,6 @@ export function canCancelPrint(attempt: PrintAttempt, printer: PrinterView | nul
 }
 
 export function isWaitingPrintJob(job: QueueJob) {
-  return job.status === "queued" && Boolean(job.settings) && !job.dispatch && !job.manualLinked && !job.print;
+  return job.status === "queued" && !job.filesUnavailable && Boolean(job.settings) && !job.dispatch && !job.manualLinked && !job.print;
 }
 

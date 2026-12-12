@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2";
+import { printableOrderFilesSql } from "@/lib/document-cleanup";
 import { findOwnerShop } from "@/lib/owner-data";
 import { awaitingSpoolerUpdate, blocksAutoPrint, busyDispatchStates, canceledBeforeSending, effectivePrintState, newAttemptId, nextPaidBatch, nextPaidPrint, printDispatchBusy, printDocuments, printerCanAccept, printTransaction, readCurrentPaperRun, readPrintAutomation, requiredPaperChange, type DispatchRow } from "@/lib/print-dispatch";
 import { canCancelPrint } from "@/lib/print-queue";
@@ -46,8 +47,11 @@ export async function POST(request: Request) {
           ON DUPLICATE KEY UPDATE enabled = ?`, [shop.shopId, body.enabled, body.enabled]);
         return NextResponse.json({ ok: true, enabled: body.enabled });
       }
-      const [dispatches] = await connection.query<DispatchRow[]>(`SELECT *
-        FROM shop_print_dispatches WHERE shop_id = ? AND state IN ('requested','preparing','sending','failed','review','submitted')`, [shop.shopId]);
+      const [dispatches] = await connection.query<(DispatchRow & { expired_request: number })[]>(`SELECT d.*,
+          (d.state = 'requested' AND NOT (${printableOrderFilesSql})) AS expired_request
+        FROM shop_print_dispatches d JOIN print_jobs j ON j.id = d.job_id
+        WHERE d.shop_id = ? AND d.state IN ('requested','preparing','sending','failed','review','submitted')`, [new Date(), shop.shopId]);
+      const queueBusy = dispatches.some((attempt) => (!attempt.expired_request || attempt.cancellation === "requested") && printDispatchBusy(attempt));
       if (command === "paper") {
         const automation = await readPrintAutomation(shop.shopId, connection);
         if (!automation?.batchIds) return reject("Apply the paper change migration first.");
@@ -59,7 +63,7 @@ export async function POST(request: Request) {
         }
         if (!printerCanAccept(printer)) return reject("Wait until the printer is connected and idle.");
         const test = await readPrinterTest(shop.shopId, connection);
-        if (dispatches.some(printDispatchBusy)
+        if (queueBusy
           || (test && busyDispatchStates.includes(printerTestStatus(test)))
           || awaitingSpoolerUpdate(test ? [...dispatches, test] : dispatches, lastSeen)) {
           return reject("Wait for the current print request before changing paper.");
@@ -70,7 +74,7 @@ export async function POST(request: Request) {
       }
       if (command === "test") {
         if (!printer?.canTestPrint || !printerCanAccept(printer)) return reject("Connect the updated reader and wait for the printer to be idle.");
-        if (dispatches.some(printDispatchBusy)) return reject("Wait for the current print request before sending a test page.");
+        if (queueBusy) return reject("Wait for the current print request before sending a test page.");
         const test = await readPrinterTest(shop.shopId, connection);
         if (test === undefined) return reject("Apply the printer test migration first.");
         if (test && busyDispatchStates.includes(printerTestStatus(test))) return NextResponse.json({ ok: true });
@@ -113,10 +117,11 @@ export async function POST(request: Request) {
       }
       if (!printerCanAccept(printer)) return reject("Connect the print-enabled reader and wait until the Windows queue is clear.");
       if (current?.cancellation === "requested") return reject("Wait for the printer to respond to the cancellation.");
+      if (current?.expired_request) return reject("This order’s print files have expired or are unavailable.");
       if (current && printDispatchBusy(current)) {
         return partial ? reject("This order already has a print request.") : NextResponse.json({ ok: true });
       }
-      if (dispatches.some(printDispatchBusy)) return reject("Another job is being sent to the printer.");
+      if (queueBusy) return reject("Another job is being sent to the printer.");
       if (command === "retry" && awaitingSpoolerUpdate(dispatches, lastSeen)) return reject("Wait for Windows to report on the last print attempt.");
 
       const [[job]] = await connection.query<(RowDataPacket & { id: number; color_mode: string; status: string; linked: number })[]>(`SELECT j.id, p.color_mode, j.status,

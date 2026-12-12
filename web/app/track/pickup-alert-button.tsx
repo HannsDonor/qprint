@@ -63,12 +63,12 @@ export default function PickupAlertButton({ jobCode, qrToken, publicKey, expires
           subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: signingKey });
         } catch {
           if (Notification.permission === "denied") {
-            throw new Error("Allow notifications for QPrint in your browser settings to get a pickup alert.");
+            throw new Error("Allow notifications for QPrint in your browser settings to get notified when your prints are ready.");
           }
-          throw new Error("This browser could not turn on pickup alerts.");
+          throw new Error("This browser could not turn on order notifications.");
         }
       }
-      if (!subscription) throw new Error("This browser no longer has a pickup alert subscription.");
+      if (!subscription) throw new Error("This browser is no longer subscribed to order notifications.");
       subscriptionRef.current = subscription;
       const cache = await caches.open(pickupCache);
       if (!enabled) await cache.put(key, new Response(JSON.stringify({ qrToken, expiresAt: Date.parse(expiresAt) })));
@@ -79,16 +79,16 @@ export default function PickupAlertButton({ jobCode, qrToken, publicKey, expires
             ...(enabled ? { endpoint: subscription.endpoint } : { subscription: subscription.toJSON() }) }),
         });
         const body = await response.json();
-        if (!response.ok) throw new Error(body.error ?? "Could not update pickup alerts.");
+        if (!response.ok) throw new Error(body.error ?? "Could not update order notifications.");
         if (enabled) await cache.delete(key);
         setEnabled(!enabled);
-        setNotice(enabled ? "Pickup alerts are off on this device." : "QPrint will notify this device when your order is ready.");
+        setNotice(enabled ? "Notifications for this order are off on this device." : "QPrint will notify this device when your prints are ready.");
       } catch (error) {
         if (!enabled) await cache.delete(key);
         throw error;
       }
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not update pickup alerts.");
+      setNotice(error instanceof Error ? error.message : "Could not update order notifications.");
     } finally {
       setBusy(false);
     }
@@ -98,7 +98,7 @@ export default function PickupAlertButton({ jobCode, qrToken, publicKey, expires
   return <div className="track-action">
     <button type="button" className="flow-button" disabled={busy} onClick={() => void toggle()}>
       {enabled ? <BellOff size={17} aria-hidden="true" /> : <Bell size={17} aria-hidden="true" />}
-      {enabled ? "Turn off pickup alert" : "Notify me when ready"}
+      {enabled ? "Turn off notifications" : "Notify me when ready"}
     </button>
     {notice && <p role="status">{notice}</p>}
   </div>;

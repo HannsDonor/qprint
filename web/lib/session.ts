@@ -1,5 +1,6 @@
 import "server-only";
 import { cookies } from "next/headers";
+import { connection } from "next/server";
 import { getIronSession, type SessionOptions } from "iron-session";
 
 export type OwnerSession = {
@@ -31,6 +32,8 @@ function options(): SessionOptions {
 }
 
 export async function getOwnerSession() {
+  // iron-session checks expiration against the current time when reading a cookie.
+  await connection();
   return getIronSession<OwnerSession>(await cookies(), options());
 }
 

@@ -40,7 +40,7 @@
   --radius: var(--qp-control-radius);
 }
 
-body { background: var(--qp-page); }
+body { background: var(--qp-page) no-repeat var(--paper); }
 
 .qp-topbar {
   display: flex;

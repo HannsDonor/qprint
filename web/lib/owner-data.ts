@@ -4,13 +4,14 @@ import { connection } from "next/server";
 import type { RowDataPacket } from "mysql2";
 import { db } from "@/lib/db";
 import { canOperateCounter, getOwnerSession } from "@/lib/session";
-import { cleanupExpiredDocuments } from "@/lib/document-cleanup";
+import { cleanupExpiredDocuments, printableOrderFilesSql } from "@/lib/document-cleanup";
+import { getDashboardPeriod } from "@/lib/dashboard-period";
 import { blocksAutoPrint, canceledBeforeSending, currentPaperSql, effectivePrintState, paidQueueOrderSql, paperRunCanBeChecked, readPrintAutomation, requiredPaperChange, type DispatchRow } from "@/lib/print-dispatch";
 import { planPrintBatch } from "@/lib/print-batch";
 import { readPaperRuns, type PaperRun } from "@/lib/paper-runs";
 import { getPrinterMonitor } from "@/lib/printer-monitor";
 import { printerTestStatus, readPrinterTest } from "@/lib/printer-test";
-import { isActivePrintJob, isWaitingPrintJob, type PrintQueueData, type QueueFile, type QueueJob } from "@/lib/print-queue";
+import { isActivePrintJob, isWaitingPrintJob, visibleQueueJobs, type PrintQueueData, type QueueFile, type QueueJob } from "@/lib/print-queue";
 
 export type OwnerContext = {
   userId: number;
@@ -65,51 +66,55 @@ export async function getOwnerDashboardSetup(shopId: number) {
   return { hasOrders: mysqlBoolean(rows[0]?.hasOrders), hasPrices: mysqlBoolean(rows[0]?.hasPrices) };
 }
 
-export async function getOwnerDashboardData(shopId: number) {
-  const hourMs = 60 * 60 * 1000;
-  const manila = new Date(Date.now() + 8 * hourMs);
-  manila.setUTCHours(0, 0, 0, 0);
-  const start = new Date(manila.getTime() - 8 * hourMs);
-  const end = new Date(start.getTime() + 24 * hourMs);
+const ownerOrderStatusSql = `CASE WHEN j.paid_at IS NOT NULL AND j.status IN ('queued', 'printing')
+  AND NOT (${printableOrderFilesSql}) THEN 'files_unavailable' ELSE j.status END`;
+const ownerDocumentNameSql = `CASE WHEN j.status <> 'completed' AND (${printableOrderFilesSql})
+  THEN (SELECT d.original_filename FROM documents d WHERE d.job_id = j.id ORDER BY d.id LIMIT 1) END`;
+
+export async function getOwnerDashboardData(shopId: number, period?: string | string[], date?: string | string[]) {
+  const now = new Date();
+  const range = getDashboardPeriod(period, date, now);
+  const { start, end } = range;
+  const bucketFormat = range.period === "day" ? "%Y-%m-%d %H" : "%Y-%m-%d";
   const [[metricsRows], [recentJobs], [payments]] = await Promise.all([
     db.query<(RowDataPacket & {
-      totalOrders: number; awaitingPayment: number; waitingToPrint: number; readyForPickup: number; collectedToday: number;
+      totalOrders: number; awaitingPayment: number; waitingToPrint: number; readyForPickup: number; received: number; collected: number;
     })[]>(`SELECT COUNT(*) AS totalOrders,
         COALESCE(SUM(status = 'awaiting_payment'), 0) AS awaitingPayment,
-        COALESCE(SUM(paid_at IS NOT NULL AND status IN ('paid', 'queued')), 0) AS waitingToPrint,
+        COALESCE(SUM(paid_at IS NOT NULL AND status IN ('paid', 'queued') AND (${printableOrderFilesSql})), 0) AS waitingToPrint,
         COALESCE(SUM(status = 'ready_for_pickup'), 0) AS readyForPickup,
-        COUNT(CASE WHEN status = 'completed' AND completed_at >= ? AND completed_at < ? THEN 1 END) AS collectedToday
-      FROM print_jobs WHERE shop_id = ?`, [start, end, shopId]),
+        COUNT(CASE WHEN UNIX_TIMESTAMP(created_at) >= ? AND UNIX_TIMESTAMP(created_at) < ? THEN 1 END) AS received,
+        COUNT(CASE WHEN status = 'completed' AND completed_at >= ? AND completed_at < ? THEN 1 END) AS collected
+      FROM print_jobs j WHERE shop_id = ?`, [now, start.getTime() / 1000, end.getTime() / 1000, start, end, shopId]),
     db.query<(RowDataPacket & {
-      job_code: string; status: string; total_price: string; created_at: Date; document_name: string | null;
-    })[]>(`SELECT j.job_code, j.status, j.total_price, j.created_at,
-        (SELECT d.original_filename FROM documents d WHERE d.job_id = j.id AND j.status <> 'completed' ORDER BY d.id LIMIT 1) AS document_name
-      FROM print_jobs j WHERE j.shop_id = ? ORDER BY j.created_at DESC LIMIT 6`, [shopId]),
-    db.query<(RowDataPacket & { hour: number; method: string; amount: string; paymentCount: number })[]>(
-      `SELECT HOUR(DATE_ADD(p.paid_at, INTERVAL 8 HOUR)) AS hour, p.payment_method AS method,
+      job_code: string; status: string; total_price: string; created_at_seconds: number; document_name: string | null;
+    })[]>(`SELECT j.job_code, ${ownerOrderStatusSql} AS status, j.total_price, UNIX_TIMESTAMP(j.created_at) AS created_at_seconds,
+        ${ownerDocumentNameSql} AS document_name
+      FROM print_jobs j WHERE j.shop_id = ? ORDER BY j.created_at DESC LIMIT 6`, [now, now, shopId]),
+    db.query<(RowDataPacket & { bucket: string; method: string; amount: string; paymentCount: number })[]>(
+      `SELECT DATE_FORMAT(DATE_ADD(p.paid_at, INTERVAL 8 HOUR), ?) AS bucket, p.payment_method AS method,
         SUM(p.amount) AS amount, COUNT(*) AS paymentCount
       FROM payments p JOIN print_jobs j ON p.job_id = j.id
       WHERE j.shop_id = ? AND p.payment_status = 'paid' AND p.paid_at >= ? AND p.paid_at < ?
-      GROUP BY hour, method`, [shopId, start, end]),
+      GROUP BY bucket, method`, [bucketFormat, shopId, start, end]),
   ]);
-  const hourlyTotals = new Map<number, number>();
+  const totals = new Map<string, number>();
   const cash = { amount: 0, count: 0 };
   const qr = { amount: 0, count: 0 };
   for (const payment of payments) {
     const amount = Number(payment.amount);
-    hourlyTotals.set(payment.hour, (hourlyTotals.get(payment.hour) ?? 0) + amount);
+    totals.set(payment.bucket, (totals.get(payment.bucket) ?? 0) + amount);
     const method = payment.method === "cash" ? cash : qr;
     method.amount += amount;
     method.count += Number(payment.paymentCount);
   }
-  const hourlyRevenue = Array.from(hourlyTotals, ([hour, revenue]) => ({ hour, revenue }));
   return {
-    dayStart: start,
+    range,
     metrics: metricsRows[0],
-    revenueToday: cash.amount + qr.amount,
+    revenue: cash.amount + qr.amount,
     paymentSummary: { cash, qr },
     recentJobs,
-    hourlyRevenue,
+    revenueSeries: range.buckets.map((bucket) => ({ ...bucket, revenue: totals.get(bucket.key) ?? 0 })),
   };
 }
 
@@ -147,25 +152,27 @@ export async function getOwnerServices(shopId: number) {
 }
 
 export async function getOwnerQueue(shopId: number, { includeFiles = true } = {}): Promise<PrintQueueData> {
+  const now = new Date();
   const [rows] = await db.query<(RowDataPacket & {
     id: number; job_code: string; status: "printing" | "queued";
     total_price: string; priority: number; paper_size: string | null; color_mode: string;
     copies: number; orientation: string; paper_runs: PaperRun[] | string | null; paper_run_index: number;
-    document_name: string | null;
+    files_available: number;
   })[]>(`SELECT j.id, j.job_code, j.status, j.total_price, (j.print_type = 'priority') AS priority,
       ${currentPaperSql} AS paper_size, p.color_mode, p.copies, p.orientation, p.paper_runs, p.paper_run_index,
-      ${includeFiles ? "(SELECT d.original_filename FROM documents d WHERE d.job_id = j.id ORDER BY d.id LIMIT 1)" : "NULL"} AS document_name
+      (${printableOrderFilesSql}) AS files_available
     FROM print_jobs j LEFT JOIN print_settings p ON p.job_id = j.id
     WHERE j.shop_id = ? AND j.status IN ('printing', 'queued') AND j.paid_at IS NOT NULL
-    ORDER BY CASE WHEN j.status = 'printing' THEN 0 ELSE 1 END, ${paidQueueOrderSql}`, [shopId]);
+    ORDER BY CASE WHEN j.status = 'printing' THEN 0 ELSE 1 END, ${paidQueueOrderSql}`, [now, shopId]);
 
   const files = new Map<number, QueueFile[]>();
-  if (includeFiles && rows.length > 0) {
+  const printableJobIds = includeFiles ? rows.filter((row) => mysqlBoolean(row.files_available)).map((row) => row.id) : [];
+  if (printableJobIds.length > 0) {
     const [documents] = await db.query<(RowDataPacket & { id: number; job_id: number; original_filename: string; page_ranges: QueueFile["ranges"] | string | null })[]>(`SELECT d.id, d.job_id, d.original_filename, d.page_ranges
       FROM documents d JOIN print_jobs j ON j.id = d.job_id
-      WHERE j.shop_id = ? AND j.status IN ('queued', 'printing') AND j.paid_at IS NOT NULL
-        AND d.deleted_at IS NULL AND (d.expires_at IS NULL OR d.expires_at > ?)
-      ORDER BY d.id`, [shopId, new Date()]);
+      WHERE j.id IN (?) AND j.shop_id = ? AND j.status IN ('queued', 'printing') AND j.paid_at IS NOT NULL
+        AND (${printableOrderFilesSql})
+      ORDER BY d.id`, [printableJobIds, shopId, now]);
     for (const document of documents) {
       const ranges = typeof document.page_ranges === "string" ? JSON.parse(document.page_ranges) : document.page_ranges;
       const group = files.get(document.job_id) ?? [];
@@ -210,7 +217,7 @@ export async function getOwnerQueue(shopId: number, { includeFiles = true } = {}
   const dispatchByJob = new Map(dispatches.map((row) => [row.job_id, row]));
 
   const assignedKeys = new Set(links.values());
-  const queue: QueueJob[] = rows.map((row) => {
+  const jobs = rows.map<QueueJob>((row) => {
     const attempt = dispatchByJob.get(row.id);
     const runs = readPaperRuns(row.paper_runs);
     const currentRun = runs[row.paper_run_index];
@@ -234,15 +241,20 @@ export async function getOwnerQueue(shopId: number, { includeFiles = true } = {}
       && dispatch?.state !== "failed" && dispatch?.state !== "review" && (windowsJob?.status === "Driver reports printed"
       || (dispatch?.state === "submitted" && attempt?.driver_completed_ms === attempt?.updated_ms));
     return {
-      id: row.id, job_code: row.job_code, status: row.status, document_name: row.document_name,
+      id: row.id, job_code: row.job_code, status: row.status,
       totalPrice: Number(row.total_price), priority: Boolean(row.priority), position: null, print: windowsJob ?? null,
       settings: row.paper_size ? { paper: row.paper_size, color: row.color_mode, copies: currentRun?.copies ?? row.copies,
         orientation: currentRun?.orientation ?? row.orientation } : null,
-      files: files.get(row.id) ?? [],
+      files: files.get(row.id) ?? [], filesUnavailable: includeFiles ? !files.has(row.id) : !mysqlBoolean(row.files_available),
       dispatch, manualLinked: links.has(row.id), outputCheck, paperRun,
     };
   });
-  queue.sort((a, b) => Number(isActivePrintJob(b)) - Number(isActivePrintJob(a)));
+  jobs.sort((a, b) => Number(isActivePrintJob(b)) - Number(isActivePrintJob(a)));
+  const blocked = jobs.find((job) => {
+    const attempt = dispatchByJob.get(job.id);
+    return attempt && blocksAutoPrint(attempt);
+  });
+  const queue = visibleQueueJobs(jobs, blocked);
   const printAutomation = automation ? await readPrintAutomation(shopId) : undefined;
   const waiting = queue.filter(isWaitingPrintJob);
   const batch = printAutomation?.enabled && printAutomation.batchIds ? planPrintBatch(waiting.flatMap((job) =>
@@ -261,44 +273,60 @@ export async function getOwnerQueue(shopId: number, { includeFiles = true } = {}
   } : undefined;
   const test = includeFiles && monitor !== "unavailable" ? await readPrinterTest(shopId) : undefined;
   const printerTest = test ? { state: printerTestStatus(test), error: test.error } : test;
-  const blocked = queue.find((job) => {
-    const attempt = dispatchByJob.get(job.id);
-    return attempt && blocksAutoPrint(attempt);
-  });
   return { queue, printer, monitor, automation, autoPrint: printAutomation?.enabled, autoBlocker: blocked?.job_code ?? null,
     printerTest, activeBatch, printerSelection };
 }
 
-export async function getOwnerOrders(shopId: number) {
+export async function getOwnerOrders(shopId: number, query: Record<string, string | string[] | undefined>) {
   await cleanupExpiredDocuments();
+  const now = new Date();
+  const history = query.view === "history";
+  const day = getDashboardPeriod("day", history ? query.date : undefined, now);
+  const date = history && !day.isCurrent ? day.date : "";
+  const search = history && typeof query.q === "string" ? query.q.trim().slice(0, 32) : "";
+  const page = typeof query.page === "string" && /^[1-9]\d{0,6}$/.test(query.page) ? Number(query.page) : 1;
+  const pageSize = 25;
+  // created_at is a MySQL timestamp. Use the same Manila boundaries as dashboard receipts.
+  const range = history && !date ? "j.created_at < FROM_UNIXTIME(?)"
+    : "j.created_at >= FROM_UNIXTIME(?) AND j.created_at < FROM_UNIXTIME(?)";
+  const dates = history && !date ? [day.start.getTime() / 1000] : [day.start.getTime() / 1000, day.end.getTime() / 1000];
   const [rows] = await db.query<(RowDataPacket & {
     id: number; job_code: string; status: string;
-    total_price: string; created_at: Date; paid_at: Date | null; expires_at: Date | null;
+    total_price: string; created_seconds: number; paid_at: Date | null; expires_at: Date | null;
     document_name: string | null; payment_status: string | null; mixedPaper: number;
-  })[]>(`SELECT j.id, j.job_code, j.status, j.total_price,
-    j.created_at, j.paid_at, j.expires_at,
+  })[]>(`SELECT j.id, j.job_code, ${ownerOrderStatusSql} AS status, j.total_price,
+    UNIX_TIMESTAMP(j.created_at) AS created_seconds, j.paid_at, j.expires_at,
       EXISTS(SELECT 1 FROM print_settings p WHERE p.job_id = j.id AND p.paper_runs IS NOT NULL) AS mixedPaper,
-      (SELECT d.original_filename FROM documents d WHERE d.job_id = j.id AND j.status <> 'completed' ORDER BY d.id LIMIT 1) AS document_name,
+      ${ownerDocumentNameSql} AS document_name,
       (SELECT p.payment_status FROM payments p WHERE p.job_id = j.id ORDER BY p.id LIMIT 1) AS payment_status
     FROM print_jobs j
-    WHERE j.shop_id = ?
+    WHERE j.shop_id = ? AND ${range} ${search ? "AND LOCATE(UPPER(?), j.job_code) > 0" : ""}
     ORDER BY j.created_at DESC, j.id DESC
-    LIMIT 100`, [shopId]);
-  const retainedOrderIds = rows.filter((row) => row.paid_at && row.status === "ready_for_pickup").map((row) => row.id);
+    LIMIT ? OFFSET ?`, [now, now, shopId, ...dates, ...(search ? [search] : []), pageSize + 1, (page - 1) * pageSize]);
+  const hasNext = rows.length > pageSize;
+  if (hasNext) rows.pop();
+  const retainedOrderIds = rows.filter((row) => row.paid_at && row.status === "ready_for_pickup" && row.document_name).map((row) => row.id);
   const retainedFiles = new Map<number, { id: number; name: string }[]>();
   if (retainedOrderIds.length) {
     const [files] = await db.query<(RowDataPacket & { id: number; job_id: number; original_filename: string })[]>(`SELECT id, job_id, original_filename
       FROM documents WHERE job_id IN (?) AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
-      ORDER BY id`, [retainedOrderIds, new Date()]);
+      ORDER BY id`, [retainedOrderIds, now]);
     for (const file of files) {
       const group = retainedFiles.get(file.job_id) ?? [];
       group.push({ id: file.id, name: file.original_filename });
       retainedFiles.set(file.job_id, group);
     }
   }
-  return rows.map((row) => ({
-    ...row,
-    totalPrice: Number(row.total_price),
-    retainedFiles: retainedFiles.get(row.id) ?? [],
-  }));
+  return {
+    history, date, search, page, hasNext, today: day.today,
+    yesterday: getDashboardPeriod("day", undefined, now).previousDate,
+    orders: rows.map((row) => ({
+      id: row.id, job_code: row.job_code, status: row.status, mixedPaper: row.mixedPaper,
+      created_at: new Date(row.created_seconds * 1000).toISOString(),
+      expires_at: row.expires_at?.toISOString() ?? null,
+      payment_status: row.payment_status, document_name: row.document_name,
+      totalPrice: Number(row.total_price),
+      retainedFiles: retainedFiles.get(row.id) ?? [],
+    })),
+  };
 }

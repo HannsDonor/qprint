@@ -5,6 +5,11 @@ import { collectedFilesDeadline, paidFilesDeadline } from "@/lib/order-retention
 
 export class DocumentsUnavailableError extends Error {}
 
+// Use with print_jobs aliased as j and bind the retention cutoff as a Date.
+export const printableOrderFilesSql = `EXISTS (SELECT 1 FROM documents f WHERE f.job_id = j.id)
+  AND NOT EXISTS (SELECT 1 FROM documents f WHERE f.job_id = j.id
+    AND (f.deleted_at IS NOT NULL OR f.expires_at <= ?))`;
+
 // Call inside the payment transaction after locking the order.
 export async function retainDocumentsForPrinting(connection: PoolConnection, jobId: number) {
   const [documents] = await connection.query<(RowDataPacket & { deleted_at: Date | null; expires_at: Date | null; source_document_id?: number | null })[]>(

@@ -9,8 +9,8 @@ self.addEventListener("push", (event) => {
     const response = await cache.match(key);
     const saved = await response?.json().catch(() => null);
     const token = saved?.expiresAt > Date.now() && /^[\w-]{43}$/.test(saved.qrToken ?? "") ? saved.qrToken : null;
-    await self.registration.showNotification("QPrint · Ready for pickup", {
-      body: `Order ${jobCode} is ready to collect.`,
+    await self.registration.showNotification("QPrint · Prints ready", {
+      body: `The prints for order ${jobCode} are ready at the shop.`,
       tag: jobCode,
       icon: "/qprint-logo.png",
       data: { url: token ? `/track#${new URLSearchParams({ jobCode, token })}` : "/track" },

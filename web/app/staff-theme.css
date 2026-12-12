@@ -151,7 +151,6 @@
 .qp-staff-theme :is(.scanner-payment-choices label:has(input:checked), .storefront-editor-form label:has(input:checked)) {
   border-color: var(--mint-accent);
 }
-.qp-staff-theme .shop-status-switch { background: var(--palette-aquamarine); }
 .qp-staff-theme .owner-daily-summary {
   border-color: var(--qp-glass-rim);
   background: var(--qp-glass-wash), whitesmoke;

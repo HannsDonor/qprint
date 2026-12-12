@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { connection } from "next/server";
-import { ArrowLeft, MapPin } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { Suspense } from "react";
+import { shopBrands } from "@/lib/shop-storefront-data";
 import QPrintBrand from "@/components/qprint-brand";
 import { listPrintShops } from "@/lib/print-shops";
 import HomeResumeOrder from "../home-resume-order";
@@ -13,15 +14,10 @@ async function OrderForShop({ searchParams }: { searchParams: PageProps<"/order"
   const { shop } = await searchParams;
   const id = typeof shop === "string" && /^\d+$/.test(shop) ? Number(shop) : undefined;
   const shopId = id && Number.isSafeInteger(id) ? id : undefined;
-  const shops = shopId ? await listPrintShops().catch(() => []) : [];
+  const [shops, brands] = await Promise.all([shopId ? listPrintShops().catch(() => []) : [], shopBrands(shopId ? [shopId] : [])]);
   const selectedShop = shops.find(({ id }) => id === shopId);
-  return <>
-    {selectedShop && <div className="order-selected-shop">
-      <MapPin size={16} aria-hidden="true" />
-      <span><span className="sr-only">Selected shop </span><strong>{selectedShop.name}</strong></span>
-    </div>}
-    <OrderFlow key={shopId} shopId={shopId} />
-  </>;
+  const badge = selectedShop ? { name: selectedShop.name, brand: brands.get(selectedShop.id) } : undefined;
+  return <OrderFlow key={shopId} shopId={shopId} badge={badge} />;
 }
 
 export default function OrderPage({ searchParams }: PageProps<"/order">) {

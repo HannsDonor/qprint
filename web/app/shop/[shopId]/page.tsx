@@ -3,11 +3,10 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { cache, Suspense } from "react";
 import ShopStorefront from "@/components/shop-storefront";
-import { readPublicStorefront } from "@/lib/shop-storefront-data";
-import { storefrontShopId } from "@/lib/shop-storefront";
+import { readPublicStorefront, resolveStorefrontId } from "@/lib/shop-storefront-data";
 
 const storefront = cache(async (shopId: string) => {
-  const id = storefrontShopId(shopId);
+  const id = await resolveStorefrontId(shopId);
   return id ? readPublicStorefront(id) : null;
 });
 
@@ -16,7 +15,7 @@ export async function generateMetadata({ params }: PageProps<"/shop/[shopId]">):
   const data = await storefront((await params).shopId);
   if (!data) return { title: "Shop not found · QPrint" };
   const { shop, settings: { tagline, about, hideAbout } } = data;
-  return { title: `${shop.name} · QPrint`, description: tagline || (!hideAbout && (about || shop.description)) || `Printing prices and hours for ${shop.name}.` };
+  return { title: `${shop.name} · QPrint`, description: tagline || (!hideAbout && about) || `Printing prices and hours for ${shop.name}.` };
 }
 
 async function PublicStorefront({ params }: { params: PageProps<"/shop/[shopId]">["params"] }) {

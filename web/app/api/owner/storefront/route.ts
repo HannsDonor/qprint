@@ -3,10 +3,10 @@ import sharp from "sharp";
 import { findOwnerShop } from "@/lib/owner-data";
 import { isSameOrigin } from "@/lib/same-origin";
 import { getOwnerSession } from "@/lib/session";
-import { parseStorefrontSettings, storefrontLimits, type StorefrontAsset } from "@/lib/shop-storefront";
+import { photoSlots, type Photo, parseStorefrontSettings, storefrontLimits, type StorefrontAsset } from "@/lib/shop-storefront";
 import { readStorefrontAppearance, storefrontTableMissing, writeStorefront } from "@/lib/shop-storefront-data";
 
-const requestLimit = 2 * storefrontLimits.imageBytes + 16_384;
+const requestLimit = (2 + photoSlots.length) * storefrontLimits.imageBytes + 65_536;
 
 class UploadError extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
@@ -45,7 +45,7 @@ async function imageChange(form: FormData, asset: StorefrontAsset) {
   if (action === "remove") return null;
   if (action !== "upload") throw new UploadError("Choose a valid image action.");
   const file = form.get(asset);
-  const label = asset === "logo" ? "logo" : "cover photo";
+  const label = asset === "logo" ? "logo" : asset === "cover" ? "cover photo" : "gallery photo";
   const failure = () => new UploadError(`Choose a valid PNG, JPG, or WebP ${label} up to 3 MB.`);
   if (!(file instanceof File) || !file.size || file.size > storefrontLimits.imageBytes) throw failure();
   try {
@@ -58,7 +58,7 @@ async function imageChange(form: FormData, asset: StorefrontAsset) {
     const image = sharp(bytes, { limitInputPixels: 25_000_000, failOn: "warning" });
     const { format, pages } = await image.metadata();
     if (!format || !["png", "jpeg", "webp"].includes(format) || (pages ?? 1) > 1) throw failure();
-    const width = asset === "logo" ? 400 : 1600;
+    const width = asset === "logo" ? 400 : asset === "cover" ? 1600 : 1200;
     return await image.autoOrient().resize({ width, height: asset === "logo" ? 400 : 1200, fit: "inside", withoutEnlargement: true })
       .webp({ quality: 84 }).toBuffer();
   } catch {
@@ -87,8 +87,17 @@ export async function PUT(request: Request) {
     if (!current.canPublish) return unavailable();
     if (current.revision !== revision) return conflict();
     const [logo, cover] = await Promise.all([imageChange(form, "logo"), imageChange(form, "cover")]);
-    if (!await writeStorefront(owner.shopId, revision, settings, logo, cover)) return conflict();
-    return NextResponse.json({ settings, revision: revision + 1,
+    const changes: Partial<Record<Photo, Buffer | null>> = {};
+    for (const asset of photoSlots) {
+      if (!form.has(`${asset}Action`)) continue;
+      changes[asset] = await imageChange(form, asset);
+      if (changes[asset] === null) delete settings.captions[asset];
+    }
+    const saved = await writeStorefront(owner.shopId, revision, settings, logo, cover, changes);
+    if (saved === "taken") throw new UploadError("That shop link is already taken. Choose another link in Share.", 409);
+    if (!saved) return conflict();
+    const photos = photoSlots.filter(asset => changes[asset] === undefined ? current.photos.includes(asset) : changes[asset] !== null);
+    return NextResponse.json({ settings, photos, revision: revision + 1,
       hasLogo: logo === undefined ? current.hasLogo : logo !== null, hasCover: cover === undefined ? current.hasCover : cover !== null });
   } catch (error) {
     if (error instanceof UploadError) return NextResponse.json({ error: error.message }, { status: error.status });
