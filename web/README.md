@@ -69,9 +69,13 @@ Apply [`migrations/003_print_dispatch.sql`](migrations/003_print_dispatch.sql) a
 .\agent\Watch-QPrintPrinter.ps1 -PrinterName 'HP Smart Tank 520_540 series' -PdfRenderer Windows -RememberPairing
 ```
 
-Apply [migration 005](migrations/005_mixed_colors_and_auto_print.sql) to enable mixed-color orders and the **Print paid orders automatically** switch under **Printer settings**. Restart the Windows reader after updating its files. The switch is off by default and only the shop owner can change it.
+Apply [migration 005](migrations/005_mixed_colors_and_auto_print.sql) for mixed-color orders and [migration 010](migrations/010_print_shop_automation.sql) for paper-aware printing. Restart the Windows reader after updating its files. The shop owner can turn on **Auto-print paid orders** at the top of **Printing queue**. It starts off by default.
 
-Apply [migration 007](migrations/007_counter_printer_automation.sql) after migration 003 and restart the updated Windows reader. Under **Printer settings**, the owner can use **Print test page** while the printer is idle and loaded with A4 paper. If the printer reports that an order finished, the queue shows **Check prints**. Verify the physical pages before marking the order ready.
+Confirm the first paper size on the selected printer. When payment clears, the reader can send the next matching job as soon as Windows reports that the printer is idle. Short and Letter use the same size. Long and Legal are different. A different size needs one confirmation to continue, including for a retry. Manual mode keeps **Print next** for matching sizes.
+
+QPrint remembers the staff confirmation because the Windows driver only lists supported sizes. Use **Reset paper** before changing the tray yourself. Changing printers, restarting the updated reader, requesting a test page or reporting a jam or empty tray clears the confirmation.
+
+Apply [migration 007](migrations/007_counter_printer_automation.sql) after migration 003 and restart the updated Windows reader. Under **Printer settings**, the owner can use **Print A4 test page** while the printer is idle and loaded with A4 paper. If the printer reports that an order finished, the queue shows **Check prints**. Verify the physical pages before marking the order ready.
 
 **Print next** sends one paid order. With auto-print enabled, the reader continues to the next paid order after a preparation failure. If a job might already have reached Windows, the queue waits for staff to check the output. Apply [migration 009](migrations/009_print_order_hold.sql) to enable **Put on hold** and continue with other orders when the printer is idle. On a local Windows setup, start MySQL and run [Apply-QPrintQueueMigration.cmd](scripts/Apply-QPrintQueueMigration.cmd). Staff can return to the held order to retry it or mark it ready after checking the prints.
 

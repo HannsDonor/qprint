@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
-import type { RowDataPacket } from "mysql2/promise";
 import { findOwnerShop } from "@/lib/owner-data";
-import { awaitingSpoolerUpdate, busyDispatchStates, printDispatchBusy, printTransaction, type DispatchRow } from "@/lib/print-dispatch";
+import { awaitingSpoolerUpdate, busyDispatchStates, clearLoadedPaper, printDispatchBusy, printTransaction, type DispatchRow } from "@/lib/print-dispatch";
 import { getPrinterMonitor } from "@/lib/printer-monitor";
 import { printerTestStatus, readPrinterTest } from "@/lib/printer-test";
 import { isSameOrigin } from "@/lib/same-origin";
@@ -36,14 +35,7 @@ export async function POST(request: Request) {
         return reject("Wait until the current print request is finished.");
       }
       await connection.execute("UPDATE shop_printer_monitors SET selected_printer_name = ? WHERE shop_id = ?", [name, shop.shopId]);
-      if (name !== printer.name) {
-        const [[automation]] = await connection.query<(RowDataPacket & { loaded_paper?: string | null })[]>(
-          "SELECT * FROM shop_print_automation WHERE shop_id = ?", [shop.shopId],
-        );
-        if (automation?.loaded_paper !== undefined) {
-          await connection.execute("UPDATE shop_print_automation SET loaded_paper = NULL, batch_job_ids = NULL WHERE shop_id = ?", [shop.shopId]);
-        }
-      }
+      if (name !== printer.name) await clearLoadedPaper(connection, shop.shopId);
       return NextResponse.json({ ok: true });
     });
   } catch (error) {

@@ -3,7 +3,8 @@ import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2";
 import { db } from "@/lib/db";
 import { printableOrderFilesSql } from "@/lib/document-cleanup";
-import { awaitingSpoolerUpdate, blocksAutoPrint, buildPrintPdf, currentPaperSql, effectivePrintState, mixedPageColors, newAttemptId, nextPaidBatch, nextPaidPrint, printerCanAccept, printTransaction, readCurrentPaperRun, readPrintAutomation, reconcileReaderRun, requiredPaperChange, type DispatchRow } from "@/lib/print-dispatch";
+import { awaitingSpoolerUpdate, blocksAutoPrint, buildPrintPdf, currentPaperSql, effectivePrintState, mixedPageColors, newAttemptId, nextPaidBatch, nextRequestedPrint, printTransaction, readCurrentPaperRun, readPrintAutomation, reconcileReaderRun, type DispatchRow } from "@/lib/print-dispatch";
+import { paperChangeNeeded, printerCanAccept, supportsPaper } from "@/lib/print-batch";
 import { getPrinterMonitor, printerTokenHash } from "@/lib/printer-monitor";
 import { buildPrinterTestPage, printerTestStatus, readPrinterTest } from "@/lib/printer-test";
 
@@ -58,8 +59,9 @@ export async function POST(request: Request) {
       if (action === "claim") {
         const automation = await readPrintAutomation(shopId, connection);
         const runId = typeof body.readerRunId === "string" && /^[a-f\d]{32}$/.test(body.readerRunId) ? body.readerRunId : null;
-        if (runId && automation?.batchIds) await reconcileReaderRun(connection, shopId, runId);
         const { printer } = await getPrinterMonitor(shopId, connection);
+        if (printer?.readerRunId && printer.readerRunId !== runId) return empty();
+        if (runId && automation) await reconcileReaderRun(connection, shopId, runId);
         if (!printerCanAccept(printer)) return empty();
         const [inFlight] = await connection.query<DispatchRow[]>(`SELECT d.* FROM shop_print_dispatches d
           JOIN print_jobs j ON j.id = d.job_id
@@ -72,14 +74,7 @@ export async function POST(request: Request) {
         // Wait for a new idle Windows report after the preceding job was handed to the spooler.
         if (awaitingSpoolerUpdate(test ? [...inFlight, test] : inFlight, monitors[0].last_seen_ms ?? 0, now)) return empty();
 
-        const [candidates] = await connection.query<(DispatchRow & { id: number; job_code: string; paper: string; color: string; copies: number; orientation: string; mixedPaper: number })[]>(`SELECT d.*, d.job_id AS id, j.job_code,
-          ${currentPaperSql} AS paper, p.color_mode AS color, p.copies, p.orientation, p.paper_runs IS NOT NULL AS mixedPaper
-          FROM shop_print_dispatches d JOIN print_jobs j ON j.id = d.job_id JOIN print_settings p ON p.job_id = j.id
-          LEFT JOIN shop_printer_job_links l ON l.job_id = j.id
-          WHERE d.shop_id = ? AND d.state = 'requested' AND j.paid_at IS NOT NULL AND j.status IN ('queued','printing') AND l.job_id IS NULL
-            AND (${printableOrderFilesSql})
-          ORDER BY d.updated_ms, d.job_id LIMIT 1`, [shopId, new Date(now)]);
-        const requested = candidates[0];
+        const requested = await nextRequestedPrint(shopId, connection);
         if (!requested && test && testState === "requested" && body.testPrint === true && printer?.canTestPrint) {
           const lease = randomBytes(32).toString("hex");
           await connection.execute(`UPDATE shop_printer_tests SET state = 'preparing', lease = ?, updated_ms = ? WHERE shop_id = ?`, [lease, now, shopId]);
@@ -89,17 +84,15 @@ export async function POST(request: Request) {
         const currentReader = printer?.mixedColor === true && body.mixedColor === true;
         const canAutoPrint = !requested && currentReader && automation?.enabled
           && !inFlight.some((row) => blocksAutoPrint(row, now));
-        const batch = canAutoPrint && automation?.batchIds ? await nextPaidBatch(shopId, connection, automation.batchIds) : null;
-        const autoJob = batch ? batch[0] : canAutoPrint ? await nextPaidPrint(shopId, connection) : undefined;
-        if (autoJob && requiredPaperChange(automation?.loadedPaper, autoJob)) return empty();
-        const job = requested ?? autoJob;
+        const batch = canAutoPrint ? await nextPaidBatch(shopId, connection, automation.batchIds) : null;
+        const job = requested ?? batch?.[0];
         if (!job || (job.color === "mixed" && !currentReader)) return empty();
+        if (!supportsPaper(printer, job.paper) || (automation && paperChangeNeeded(automation.loadedPaper, job.paper))) return empty();
         const jobId = job.id;
         const attemptId = requested?.attempt_id ?? newAttemptId();
         const lease = randomBytes(32).toString("hex");
         const selection = requested?.reprint_pages;
         const run = job.mixedPaper ? await readCurrentPaperRun(connection, jobId) : null;
-        if (run && requiredPaperChange(automation?.loadedPaper, job)) return empty();
         const selectedPages = selection ?? run?.pages;
         let color = job.color;
         let pageColors;
@@ -119,7 +112,7 @@ export async function POST(request: Request) {
         await connection.execute(`INSERT INTO shop_print_dispatches (job_id, shop_id, attempt_id, lease, state, updated_ms, error)
           VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE lease = ?, state = ?, updated_ms = ?, error = ?`,
           [jobId, shopId, attemptId, lease, state, now, failureMessage, lease, state, now, failureMessage]);
-        if (automation?.batchIds) {
+        if (automation) {
           await connection.execute("UPDATE shop_print_dispatches SET reader_run_id = ? WHERE job_id = ?", [runId, jobId]);
           if (batch) {
             await connection.execute("UPDATE shop_print_automation SET batch_job_ids = ? WHERE shop_id = ?",
@@ -183,19 +176,18 @@ export async function POST(request: Request) {
 
       if (action === "begin") {
         if (effectivePrintState(dispatch) !== "preparing") return error("This attempt cannot be sent twice.");
-        const [[printable]] = await connection.query<RowDataPacket[]>(`SELECT j.id FROM print_jobs j
+        const [[printable]] = await connection.query<(RowDataPacket & { paper: string })[]>(`SELECT ${currentPaperSql} AS paper
+          FROM print_jobs j JOIN print_settings p ON p.job_id = j.id
           WHERE j.id = ? AND (${printableOrderFilesSql})`, [dispatch.job_id, new Date()]);
         if (!printable) return error("This order’s print files have expired or are unavailable.");
         const { printer } = await getPrinterMonitor(shopId, connection);
         if (!printerCanAccept(printer)) return error("The Windows queue is busy or the printer needs attention.");
-        await connection.execute(`UPDATE shop_print_dispatches SET state = 'sending', updated_ms = ? WHERE job_id = ?`, [Date.now(), dispatch.job_id]);
         const automation = await readPrintAutomation(shopId, connection);
-        if (automation?.batchIds) {
-          await connection.execute(`INSERT INTO shop_print_automation (shop_id, enabled, loaded_paper)
-            SELECT ?, FALSE, ${currentPaperSql} FROM print_settings p WHERE job_id = ?
-            ON DUPLICATE KEY UPDATE loaded_paper = (SELECT ${currentPaperSql} FROM print_settings p WHERE job_id = ?)`,
-            [shopId, dispatch.job_id, dispatch.job_id]);
+        if ((automation && printer.readerRunId && printer.readerRunId !== dispatch.reader_run_id) || !supportsPaper(printer, printable.paper)
+          || (automation && paperChangeNeeded(automation.loadedPaper, printable.paper))) {
+          return error("The printer or paper changed. Check the tray before retrying.");
         }
+        await connection.execute(`UPDATE shop_print_dispatches SET state = 'sending', updated_ms = ? WHERE job_id = ?`, [Date.now(), dispatch.job_id]);
         if (job.status !== "printing") {
           await connection.execute(`UPDATE print_jobs SET status = 'printing' WHERE id = ?`, [dispatch.job_id]);
           await connection.execute(`INSERT INTO job_status_history (job_id, previous_status, new_status, remarks)

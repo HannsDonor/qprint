@@ -265,6 +265,7 @@ function Get-QPrintPrinterInventory {
 }
 
 function Publish-QPrintSnapshot($Report, [int]$TimeoutSec = 8) {
+    $Report.readerRunId = $readerRunId
     $Report.canPrint = [bool]$PdfRenderer
     $Report.mixedColor = $Report.canPrint
     $Report.canTestPrint = $Report.canPrint

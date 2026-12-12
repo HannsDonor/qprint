@@ -5,7 +5,7 @@ import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
 import { db } from "@/lib/db";
 import { printableOrderFilesSql } from "@/lib/document-cleanup";
 import { readOrderDocument } from "@/lib/document-storage";
-import { paperChangeNeeded, planPrintBatch, printBatchLookahead } from "@/lib/print-batch";
+import { planPrintBatch, printBatchLookahead } from "@/lib/print-batch";
 import { readPaperRuns, type PaperRun } from "@/lib/paper-runs";
 import { pageNumbers, printColors, type PrintColor } from "@/lib/print-colors";
 import { appendPrintPages, maxAutomaticPdfBytes, type PrintRange } from "@/lib/print-pdf";
@@ -57,10 +57,8 @@ export async function readPrintAutomation(shopId: number, connection: Pick<Pool,
     const { code } = failure as { code?: string };
     if (code === "ER_NO_SUCH_TABLE") return undefined;
     if (code !== "ER_BAD_FIELD_ERROR") throw failure;
-    const [[legacy]] = await connection.query<(RowDataPacket & { enabled: number })[]>(
-      "SELECT enabled FROM shop_print_automation WHERE shop_id = ?", [shopId],
-    );
-    return { enabled: Boolean(legacy?.enabled), batchIds: undefined, loadedPaper: undefined };
+    // Without loaded_paper there is no safe way to resume unattended printing.
+    return undefined;
   }
 }
 
@@ -79,8 +77,17 @@ export async function readCurrentPaperRun(connection: Pick<Pool, "query">, jobId
   return { ...run, index, total: runs.length };
 }
 
-export function requiredPaperChange(loaded: string | null | undefined, job: { paper: string; mixedPaper?: boolean | number }) {
-  return job.mixedPaper && !loaded ? job.paper : paperChangeNeeded(loaded, job.paper);
+export async function confirmLoadedPaper(connection: PoolConnection, shopId: number, paper: string) {
+  await connection.execute(`INSERT INTO shop_print_automation (shop_id, enabled, loaded_paper) VALUES (?, FALSE, ?)
+    ON DUPLICATE KEY UPDATE loaded_paper = ?`, [shopId, paper, paper]);
+}
+
+export async function clearLoadedPaper(connection: PoolConnection, shopId: number) {
+  try {
+    await connection.execute("UPDATE shop_print_automation SET loaded_paper = NULL, batch_job_ids = NULL WHERE shop_id = ? AND (loaded_paper IS NOT NULL OR batch_job_ids IS NOT NULL)", [shopId]);
+  } catch (failure) {
+    if (!["ER_NO_SUCH_TABLE", "ER_BAD_FIELD_ERROR"].includes((failure as { code?: string }).code ?? "")) throw failure;
+  }
 }
 
 export function paperRunCanBeChecked(dispatch: DispatchRow | undefined, printer: PrinterView | null, lastSeen: number) {
@@ -111,6 +118,20 @@ export async function nextPaidPrint(shopId: number, connection: PoolConnection) 
   return job;
 }
 
+// A retry or a reader returning a job before sending takes precedence over the next batch.
+export async function nextRequestedPrint(shopId: number, connection: PoolConnection) {
+  const [[request]] = await connection.query<(DispatchRow & {
+    id: number; job_code: string; paper: string; color: string; copies: number; orientation: string; mixedPaper: number;
+  })[]>(`SELECT d.*, d.job_id AS id, j.job_code,
+      ${currentPaperSql} AS paper, p.color_mode AS color, p.copies, p.orientation, p.paper_runs IS NOT NULL AS mixedPaper
+    FROM shop_print_dispatches d JOIN print_jobs j ON j.id = d.job_id JOIN print_settings p ON p.job_id = j.id
+    LEFT JOIN shop_printer_job_links l ON l.job_id = j.id
+    WHERE d.shop_id = ? AND d.state = 'requested' AND j.paid_at IS NOT NULL AND j.status IN ('queued','printing') AND l.job_id IS NULL
+      AND (${printableOrderFilesSql})
+    ORDER BY d.updated_ms, d.job_id LIMIT 1`, [shopId, new Date()]);
+  return request;
+}
+
 export async function nextPaidBatch(shopId: number, connection: Pick<Pool, "query">, reserved: number[]) {
   const waiting = await paidPrintCandidates(shopId, connection, printBatchLookahead);
   if (!waiting.length || waiting[0].priority || !reserved.length) return planPrintBatch(waiting, []);
@@ -130,10 +151,6 @@ export async function reconcileReaderRun(connection: PoolConnection, shopId: num
         d.error = 'The reader restarted after sending began. Check the printed output.', d.updated_ms = ?
     WHERE d.shop_id = ? AND j.status IN ('queued','printing') AND d.state = 'sending'
       AND (d.reader_run_id <> ? OR (d.reader_run_id IS NULL AND d.updated_ms < ?))`, [now, shopId, runId, expiredBefore]);
-}
-
-export function printerCanAccept(printer: PrinterView | null) {
-  return Boolean(printer?.canPrint && !printer.switchingTo && printer.jobs.length === 0 && printer.status === "No issue reported");
 }
 
 export function newAttemptId() { return randomBytes(16).toString("hex"); }

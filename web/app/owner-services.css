@@ -563,6 +563,8 @@
 .print-lane-printer { display: flex; align-items: center; gap: 8px; color: var(--qp-muted); font-size: 15px; }
 .print-lane-printer svg { flex: none; }
 .print-lane-printer strong { margin-right: 8px; color: var(--ink); }
+.print-lane-printer span { overflow-wrap: anywhere; }
+.print-reset-paper { flex: none; min-height: 36px; color: var(--green-dark); text-decoration: underline; text-underline-offset: 3px; }
 
 .print-lane-list {
   container: print-queue / inline-size;
@@ -719,7 +721,6 @@ button.print-lane-summary:active { background: rgb(25 98 63 / 12%); }
 .printer-settings-grid select { border-radius: 8px; text-overflow: ellipsis; }
 .printer-settings-grid > button { height: auto; min-height: 44px; gap: 8px; padding-block: 6px; background: var(--paper); font-size: 15px; line-height: 1.25; white-space: normal; }
 .printer-settings-grid > button:hover:not(:disabled) { background: var(--mint); }
-.printer-settings-grid > button[role="switch"] { justify-content: space-between; text-align: left; }
 .printer-settings-grid > p { grid-column: 1 / -1; }
 @container print-panel (min-width: 780px) {
   .printer-settings-body:has(> .printer-settings-grid + .printer-settings-grid) { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 0 16px; }
@@ -736,7 +737,9 @@ button.print-lane-summary:active { background: rgb(25 98 63 / 12%); }
 .print-auto-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .print-auto-controls button { min-height: 44px; gap: 10px; font-size: 15px; }
 .print-auto-value { padding: 2px 7px; border-radius: 4px; background: var(--qp-surface); color: var(--qp-muted); }
-.printer-settings-grid [aria-checked="true"] .print-auto-value { background: var(--mint); color: var(--green-dark); }
+.print-next [aria-checked="true"] .print-auto-value { background: var(--mint); color: var(--green-dark); }
+.print-next [role="switch"] { min-height: 44px; font-size: 15px; }
+.print-auto-controls p { margin: 0; overflow-wrap: anywhere; }
 .print-lane .print-next-button { min-height: 44px; padding-inline: 14px; background: var(--green); color: var(--paper); font-size: 15px; }
 .print-lane .print-next-button:hover:not(:disabled) { background: var(--green-dark); }
 .print-retry { display: grid; justify-items: start; gap: 8px; }

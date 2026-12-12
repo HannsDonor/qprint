@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ChevronDown, Download, Monitor, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import ReprintPagesForm from "@/components/reprint-pages-form";
+import { paperChangeNeeded, printerCanAccept, supportsPaper } from "@/lib/print-batch";
 import { formatPages, pageNumbers, printColorLabels, printColors, type PrintColorMode } from "@/lib/print-colors";
 import { canCancelPrint, counterQueueHandoff, isActivePrintJob, isWaitingPrintJob, queueOrderSelection, type CounterOrder, type PrintQueueData, type QueueJob, type QueueSelection, type WindowsJob } from "@/lib/print-queue";
 import QueuePreview from "./queue-preview";
@@ -37,7 +38,7 @@ function rowStatus(job: QueueJob) {
 }
 
 async function requestDispatch(jobId: number, command: "next" | "retry" | "hold", checkedOutput = false,
-  confirmedRun?: { paperRunIndex: number; loadedPaper: string }) {
+  confirmedRun?: { paperRunIndex?: number; loadedPaper?: string; printerName?: string; readerRunId?: string }) {
   const response = await fetch("/api/owner/queue/dispatch", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jobId, command, checkedOutput, ...confirmedRun }) });
   if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? "Could not request printing.");
@@ -86,7 +87,7 @@ function QueueLine({ id, marker, title, description, status, print, current = fa
   </li>;
 }
 
-function QueueOrderDetails({ job, counter, available, canPrint, onChange }: { job: QueueJob; counter: boolean; available: WindowsJob[]; canPrint: boolean; onChange: () => void }) {
+function QueueOrderDetails({ job, counter, available, printer, canPrint, onChange }: { job: QueueJob; counter: boolean; available: WindowsJob[]; printer: PrintQueueData["printer"]; canPrint: boolean; onChange: () => void }) {
   const [spoolKey, setSpoolKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -112,7 +113,7 @@ function QueueOrderDetails({ job, counter, available, canPrint, onChange }: { jo
     try {
       if (action === "retry" || action === "hold") {
         const confirmedRun = action === "retry" && checkedOutput && job.paperRun && settings
-          ? { paperRunIndex: job.paperRun.index, loadedPaper: settings.paper }
+          ? { paperRunIndex: job.paperRun.index, loadedPaper: settings.paper, printerName: printer?.name, readerRunId: printer?.readerRunId }
           : undefined;
         await requestDispatch(job.id, action, checkedOutput, confirmedRun);
       } else {
@@ -352,26 +353,35 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
   const next = waiting[0];
   const testState = data.printerTest?.state;
   const busyTest = testState === "requested" || testState === "preparing" || testState === "sending";
-  const canPrint = Boolean(!error && data.automation && data.printer?.canPrint && !data.printer.switchingTo && data.printer.jobs.length === 0 && data.printer.status === "No issue reported"
-    && !data.queue.some((job) => job.dispatch && (job.dispatch.cancellation === "requested" || ["preparing", "sending"].includes(job.dispatch.state)
-      || (job.dispatch.state === "requested" && !job.filesUnavailable)))
+  const requested = data.queue.find((job) => job.dispatch?.state === "requested" && !job.filesUnavailable);
+  const target = requested ?? next;
+  const idle = Boolean(!error && data.automation && printerCanAccept(data.printer) && !data.awaitingSpooler
+    && !data.queue.some((job) => job.dispatch && (job.dispatch.cancellation === "requested" || ["preparing", "sending"].includes(job.dispatch.state)))
     && !busyTest && !sendingTest && !canceling);
-  const mixedBlocked = next?.settings?.color === "mixed" && !data.printer?.mixedColor;
-  const changePaper = data.activeBatch?.changePaper;
-  const blockedOrder = data.autoPrint ? data.autoBlocker : null;
+  const canPrint = idle && !requested;
+  const mixedBlocked = target?.settings?.color === "mixed" && !data.printer?.mixedColor;
+  const unsupported = data.printer && target?.settings && !supportsPaper(data.printer, target.settings.paper);
+  const changePaper = requested && data.loadedPaper !== undefined
+    ? paperChangeNeeded(data.loadedPaper, requested.settings?.paper) : data.activeBatch?.changePaper;
+  const blockedOrder = !requested && data.autoPrint ? data.autoBlocker : null;
   const printNote = data.printer ? printerFixes[data.printer.status] : null;
   const setupNote = !data.automation || data.monitor === "unavailable" ? "Printing from QPrint is unavailable. You can still open an order and download its files."
     : data.monitor === "unpaired" ? "Connect a printer to start printing from QPrint."
     : data.monitor === "offline" ? "Check that the shop computer and printer are on. Printing can resume once they reconnect."
     : !data.printer?.canPrint || (data.autoPrint && !data.printer.mixedColor) || mixedBlocked
       ? "The printer connection needs an update. You can still open an order and download its files."
-      : null;
+      : unsupported ? `${data.printer.name} does not support ${target.settings?.paper} paper. Choose a compatible printer.` : null;
 
   async function printNext() {
-    if (!next || starting || !canPrint || mixedBlocked || changePaper) return;
+    if (!next || starting || !canPrint || setupNote || data.autoPrint) return;
     setStarting(true);
     setPrintError("");
-    try { await requestDispatch(next.id, "next"); refreshSoon(); }
+    try {
+      await requestDispatch(next.id, "next", false, {
+        printerName: data.printer?.name, readerRunId: data.printer?.readerRunId, loadedPaper: changePaper ?? undefined,
+      });
+      refreshSoon();
+    }
     catch (failure) { setPrintError(failure instanceof Error ? failure.message : "Could not request printing."); }
     finally { setStarting(false); }
   }
@@ -399,19 +409,20 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
     }
   }
 
-  async function confirmPaper() {
-    if (!changePaper || savingPaper || !canPrint) return;
+  async function updatePaper(command: "paper" | "clear-paper") {
+    if (savingPaper || !idle || (command === "paper" && (!changePaper || !target))) return;
     setSavingPaper(true);
     setPrintError("");
     try {
       const response = await fetch("/api/owner/queue/dispatch", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ command: "paper", paper: changePaper }),
+        body: JSON.stringify({ command, paper: command === "paper" ? changePaper : data.loadedPaper, jobId: target?.id, attemptId: requested?.dispatch?.attemptId,
+          printerName: data.printer?.name, readerRunId: data.printer?.readerRunId }),
       });
-      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? "Could not confirm the paper.");
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? "Could not update the paper size.");
       refreshSoon();
     } catch (failure) {
-      setPrintError(failure instanceof Error ? failure.message : "Could not confirm the paper.");
+      setPrintError(failure instanceof Error ? failure.message : "Could not update the paper size.");
     } finally {
       setSavingPaper(false);
     }
@@ -485,7 +496,7 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
     >
       {selected && <section ref={details} tabIndex={-1} id="print-order-details" className="print-lane-selection" aria-labelledby={`${rowId}-title`}>
         <QueuePreview key={`${job.paperRun?.index}:${job.dispatch?.reprintPages?.join(",")}`} job={job} counter={counter} />
-        <QueueOrderDetails job={job} counter={counter} available={unlinked}
+        <QueueOrderDetails job={job} counter={counter} available={unlinked} printer={data.printer}
           canPrint={canPrint && (job.settings?.color !== "mixed" || Boolean(data.printer?.mixedColor))} onChange={refreshSoon} />
       </section>}
     </QueueLine>;
@@ -497,22 +508,32 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
         {counter && <h2>Printing queue</h2>}
         <div className="print-lane-printer" title={counter ? data.printer?.name : undefined}>
           <Printer size={17} aria-hidden="true" />
-          <span>{!counter && data.printer?.name && <strong>{data.printer.name}</strong>}{printerLabel}</span>
+          <span>{!counter && data.printer?.name && <strong>{data.printer.name}</strong>}{printerLabel}
+            {data.loadedPaper && data.printer && !data.printer.switchingTo && ` · ${data.loadedPaper} confirmed`}
+            {counter && data.autoPrint && " · Auto-print on"}
+          </span>
+          {data.loadedPaper && canPrint && !changePaper && <button className="print-reset-paper" type="button"
+            disabled={savingPaper || starting} onClick={() => void updatePaper("clear-paper")}>Reset paper</button>}
         </div>
       </div>
       {(!counter || next || starting) && <div className="print-next">
         {(!counter || next) && <span>{waiting.length} waiting</span>}
-        {(!data.autoPrint || blockedOrder) && <Button className="print-next-button" type="button" disabled={starting || !canPrint || !next || mixedBlocked || Boolean(changePaper)} onClick={() => void printNext()}><Printer size={17} aria-hidden="true" />{starting ? "Sending…" : "Print next"}</Button>}
+        {!counter && data.autoPrint !== undefined && <Button type="button" variant="outline" role="switch" aria-checked={data.autoPrint} disabled={savingAuto || Boolean(error)} onClick={() => void changeAutoPrint()}>
+          Auto-print paid orders
+          <span className="print-auto-value" aria-hidden="true">{data.autoPrint ? "On" : "Off"}</span>
+        </Button>}
+        {!data.autoPrint && !requested && !changePaper && <Button className="print-next-button" type="button" disabled={starting || savingAuto || savingPaper || !canPrint || !next || Boolean(setupNote)} onClick={() => void printNext()}><Printer size={17} aria-hidden="true" />{starting ? "Sending…" : "Print next"}</Button>}
       </div>}
     </div>
     {blockedOrder && <div className="print-auto-controls">
       <p role="status">Automatic printing is paused. Check the printed pages for order {blockedOrder}.</p>
       <Button type="button" variant="outline" onClick={() => openOrder(blockedOrder)}>Open order</Button>
     </div>}
-    {changePaper && !blockedOrder && !setupNote && <div className="print-auto-controls">
-      <p role="status">Load {changePaper} paper to continue.</p>
-      <Button type="button" variant="outline" disabled={!canPrint || savingPaper} onClick={() => void confirmPaper()}>
-        {savingPaper ? "Saving…" : "Paper loaded"}
+    {autoError && <p className="scanner-error" role="alert">{autoError}</p>}
+    {changePaper && target && !blockedOrder && !setupNote && idle && <div className="print-auto-controls">
+      <p role="status">Load <strong>{changePaper}</strong> paper in {data.printer?.name} for {target.job_code}.</p>
+      <Button type="button" disabled={starting || savingPaper || savingAuto} onClick={() => void (data.autoPrint || requested ? updatePaper("paper") : printNext())}>
+        {savingPaper || starting ? "Saving…" : `${changePaper} loaded · Print`}
       </Button>
     </div>}
     {setupNote && <p className="print-lane-note">{setupNote}</p>}
@@ -547,17 +568,13 @@ export default function QueueList({ initialQueue, refreshKey = 0, counter = fals
     </Link>
     {!counter && <ReaderSetup monitor={data.monitor} printer={data.printer} selectable={data.printerSelection} onChange={refreshSoon}>
       {(data.autoPrint !== undefined || (data.printerTest !== undefined && data.printer?.canTestPrint)) && <div className="printer-settings-grid">
-        {data.autoPrint !== undefined && <Button type="button" variant="outline" role="switch" aria-checked={data.autoPrint} disabled={savingAuto || Boolean(error)} onClick={() => void changeAutoPrint()}>
-          Auto-print paid orders
-          <span className="print-auto-value" aria-hidden="true">{data.autoPrint ? "On" : "Off"}</span>
-        </Button>}
+        {data.autoPrint !== undefined && <p>Auto-print uses the last size you confirmed. Select Reset paper before changing the tray yourself.</p>}
         {data.printerTest !== undefined && data.printer?.canTestPrint && <Button type="button" variant="outline" disabled={!canPrint} onClick={() => void sendTestPage()}>
-          {busyTest || sendingTest ? "Sending test page…" : "Print test page"}
+          {busyTest || sendingTest ? "Sending test page…" : "Print A4 test page"}
         </Button>}
         {testState === "submitted" && <p role="status">Test page sent. Check the printer for the page.</p>}
         {(testState === "failed" || testState === "review") && <p className="scanner-error" role="status">Check the printer and the printed pages before trying the test again.</p>}
         {testError && <p className="scanner-error" role="alert">{testError}</p>}
-        {autoError && <p className="scanner-error" role="alert">{autoError}</p>}
       </div>}
     </ReaderSetup>}
   </section>;

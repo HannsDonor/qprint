@@ -6,8 +6,8 @@ import { db } from "@/lib/db";
 import { canOperateCounter, getOwnerSession } from "@/lib/session";
 import { cleanupExpiredDocuments, printableOrderFilesSql } from "@/lib/document-cleanup";
 import { getDashboardPeriod } from "@/lib/dashboard-period";
-import { blocksAutoPrint, canceledBeforeSending, currentPaperSql, effectivePrintState, paidQueueOrderSql, paperRunCanBeChecked, readPrintAutomation, requiredPaperChange, type DispatchRow } from "@/lib/print-dispatch";
-import { planPrintBatch } from "@/lib/print-batch";
+import { awaitingSpoolerUpdate, blocksAutoPrint, canceledBeforeSending, currentPaperSql, effectivePrintState, paidQueueOrderSql, paperRunCanBeChecked, readPrintAutomation, type DispatchRow } from "@/lib/print-dispatch";
+import { paperChangeNeeded, planPrintBatch } from "@/lib/print-batch";
 import { readPaperRuns, type PaperRun } from "@/lib/paper-runs";
 import { getPrinterMonitor } from "@/lib/printer-monitor";
 import { printerTestStatus, readPrinterTest } from "@/lib/printer-test";
@@ -266,9 +266,9 @@ export async function getOwnerQueue(shopId: number, { includeFiles = true } = {}
   const queue = visibleQueueJobs(jobs, blocked);
   const printAutomation = automation ? await readPrintAutomation(shopId) : undefined;
   const waiting = queue.filter(isWaitingPrintJob);
-  const batch = printAutomation?.enabled && printAutomation.batchIds ? planPrintBatch(waiting.flatMap((job) =>
+  const batch = printAutomation?.enabled ? planPrintBatch(waiting.flatMap((job) =>
     job.settings ? [{ id: job.id, priority: job.priority, ...job.settings }] : [],
-  ), printAutomation.batchIds) : waiting[0]?.paperRun && waiting[0].settings ? [{ id: waiting[0].id, ...waiting[0].settings }] : [];
+  ), printAutomation.batchIds) : waiting[0]?.settings ? [{ id: waiting[0].id, ...waiting[0].settings }] : [];
   const plannedIds = batch.map((job) => job.id);
   const orderIds = [...plannedIds, ...waiting.filter((job) => !plannedIds.includes(job.id)).map((job) => job.id)];
   const positions = new Map(orderIds.map((id, index) => [id, index + 1]));
@@ -276,13 +276,12 @@ export async function getOwnerQueue(shopId: number, { includeFiles = true } = {}
   const activeBatch = batch.length ? {
     paper: batch[0].paper,
     jobIds: plannedIds,
-    changePaper: requiredPaperChange(printAutomation?.loadedPaper, {
-      paper: batch[0].paper, mixedPaper: waiting.some((job) => job.id === batch[0].id && job.paperRun),
-    }),
+    changePaper: printAutomation ? paperChangeNeeded(printAutomation.loadedPaper, batch[0].paper) : null,
   } : undefined;
   const test = includeFiles && monitor !== "unavailable" ? await readPrinterTest(shopId) : undefined;
   const printerTest = test ? { state: printerTestStatus(test), error: test.error } : test;
   return { queue, canceled: includeFiles ? canceledPrints(jobs) : undefined, printer, monitor, automation, autoPrint: printAutomation?.enabled, autoBlocker: blocked?.job_code ?? null,
+    loadedPaper: printAutomation?.loadedPaper, awaitingSpooler: awaitingSpoolerUpdate(test ? [...dispatches, test] : dispatches, printerLastSeen),
     printerTest, activeBatch, printerSelection };
 }
 

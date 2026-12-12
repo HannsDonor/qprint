@@ -13,7 +13,7 @@ export type WindowsJob = {
 export type PrinterCapabilities = { paperSizes: string[]; color: boolean };
 export type PrinterView = {
   name: string; status: string; jobs: WindowsJob[]; canPrint?: boolean; mixedColor?: boolean; canTestPrint?: boolean; canCancelPrint?: boolean;
-  installed?: string[]; capabilities?: PrinterCapabilities; switchingTo?: string;
+  installed?: string[]; capabilities?: PrinterCapabilities; switchingTo?: string; readerRunId?: string;
 };
 export type DispatchState = "requested" | "preparing" | "sending" | "submitted" | "failed" | "review";
 export type PrintCancellation = "requested" | "canceled" | "unconfirmed";
@@ -62,6 +62,8 @@ export type PrintQueueData = {
   monitor: "unavailable" | "unpaired" | "offline" | "online";
   automation?: boolean;
   autoPrint?: boolean;
+  loadedPaper?: string | null;
+  awaitingSpooler?: boolean;
   autoBlocker?: string | null;
   activeBatch?: { paper: string; jobIds: number[]; changePaper: string | null };
   printerSelection?: boolean;

@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2";
 import { printableOrderFilesSql } from "@/lib/document-cleanup";
 import { findOwnerShop } from "@/lib/owner-data";
-import { awaitingSpoolerUpdate, blocksAutoPrint, busyDispatchStates, canceledBeforeSending, effectivePrintState, newAttemptId, nextPaidBatch, nextPaidPrint, printDispatchBusy, printDocuments, printerCanAccept, printTransaction, readCurrentPaperRun, readPrintAutomation, requiredPaperChange, type DispatchRow } from "@/lib/print-dispatch";
+import { awaitingSpoolerUpdate, blocksAutoPrint, busyDispatchStates, canceledBeforeSending, clearLoadedPaper, confirmLoadedPaper, effectivePrintState, newAttemptId, nextPaidBatch, nextPaidPrint, nextRequestedPrint, printDispatchBusy, printDocuments, printTransaction, readCurrentPaperRun, readPrintAutomation, type DispatchRow } from "@/lib/print-dispatch";
 import { canCancelPrint } from "@/lib/print-queue";
-import { paperSize } from "@/lib/print-batch";
+import { paperChangeNeeded, printerCanAccept, supportsPaper } from "@/lib/print-batch";
 import { pageRangeTextLimit, parseColorPages, type PrintRange } from "@/lib/print-colors";
 import { printPaperSizes } from "@/lib/print-pdf";
 import { getPrinterMonitor } from "@/lib/printer-monitor";
@@ -29,7 +29,7 @@ export async function POST(request: Request) {
   if (command === "paper" && (typeof body.paper !== "string" || !printPaperSizes.includes(body.paper))) {
     return NextResponse.json({ error: "Choose the paper for the next batch." }, { status: 400 });
   }
-  if (!["auto", "test", "paper"].includes(command) && (!Number.isSafeInteger(jobId) || jobId < 1 || !["next", "retry", "cancel", "hold"].includes(command))) {
+  if (!["auto", "test", "paper", "clear-paper"].includes(command) && (!Number.isSafeInteger(jobId) || jobId < 1 || !["next", "retry", "cancel", "hold"].includes(command))) {
     return NextResponse.json({ error: "Choose a paid order to print." }, { status: 400 });
   }
   if (command === "cancel" && (typeof body.attemptId !== "string" || !/^[a-f\d]{32}$/.test(body.attemptId))) {
@@ -42,7 +42,9 @@ export async function POST(request: Request) {
     return await printTransaction(async (connection) => {
       const reject = (error: string) => NextResponse.json({ error }, { status: 409 });
       const { printer, lastSeen } = await getPrinterMonitor(shop.shopId, connection, true);
+      const samePrinter = printer && body.printerName === printer.name && body.readerRunId === printer.readerRunId;
       if (command === "auto") {
+        if (!await readPrintAutomation(shop.shopId, connection)) return reject("Apply the paper change migration first.");
         await connection.execute(`INSERT INTO shop_print_automation (shop_id, enabled) VALUES (?, ?)
           ON DUPLICATE KEY UPDATE enabled = ?`, [shop.shopId, body.enabled, body.enabled]);
         return NextResponse.json({ ok: true, enabled: body.enabled });
@@ -51,25 +53,31 @@ export async function POST(request: Request) {
           (d.state = 'requested' AND NOT (${printableOrderFilesSql})) AS expired_request
         FROM shop_print_dispatches d JOIN print_jobs j ON j.id = d.job_id
         WHERE d.shop_id = ? AND d.state IN ('requested','preparing','sending','failed','review','submitted')`, [new Date(), shop.shopId]);
-      const queueBusy = dispatches.some((attempt) => (!attempt.expired_request || attempt.cancellation === "requested") && printDispatchBusy(attempt));
-      if (command === "paper") {
+      const busy = dispatches.filter((attempt) => (!attempt.expired_request || attempt.cancellation === "requested") && printDispatchBusy(attempt));
+      const queueBusy = busy.length > 0;
+      if (command === "paper" || command === "clear-paper") {
         const automation = await readPrintAutomation(shop.shopId, connection);
-        if (!automation?.batchIds) return reject("Apply the paper change migration first.");
-        const next = automation.enabled
-          ? (await nextPaidBatch(shop.shopId, connection, automation.batchIds))[0]
-          : await nextPaidPrint(shop.shopId, connection);
-        if (!next || (!automation.enabled && !next.mixedPaper) || paperSize(next.paper) !== paperSize(body.paper)) {
-          return reject("The next batch changed. Check its paper size.");
-        }
+        if (!automation) return reject("Apply the paper change migration first.");
         if (!printerCanAccept(printer)) return reject("Wait until the printer is connected and idle.");
+        if (!samePrinter) return reject("The printer changed. Check the tray again.");
+        const requested = command === "paper" ? await nextRequestedPrint(shop.shopId, connection) : null;
         const test = await readPrinterTest(shop.shopId, connection);
-        if (queueBusy
+        if (busy.some((attempt) => attempt.attempt_id !== requested?.attempt_id || attempt.cancellation === "requested")
           || (test && busyDispatchStates.includes(printerTestStatus(test)))
           || awaitingSpoolerUpdate(test ? [...dispatches, test] : dispatches, lastSeen)) {
           return reject("Wait for the current print request before changing paper.");
         }
-        await connection.execute(`INSERT INTO shop_print_automation (shop_id, enabled, loaded_paper) VALUES (?, FALSE, ?)
-          ON DUPLICATE KEY UPDATE loaded_paper = ?`, [shop.shopId, next.paper, next.paper]);
+        if (command === "clear-paper") {
+          if (body.paper !== automation.loadedPaper) return reject("The confirmed size changed. Check the tray again.");
+          await clearLoadedPaper(connection, shop.shopId);
+          return NextResponse.json({ ok: true });
+        }
+        const next = requested ?? (automation.enabled ? (await nextPaidBatch(shop.shopId, connection, automation.batchIds))[0] : null);
+        if (!next || next.id !== jobId || next.paper !== body.paper || requested?.attempt_id !== body.attemptId) {
+          return reject("The next batch changed. Check its paper size.");
+        }
+        if (!supportsPaper(printer, next.paper)) return reject("Choose a printer that supports this paper size.");
+        await confirmLoadedPaper(connection, shop.shopId, next.paper);
         return NextResponse.json({ ok: true });
       }
       if (command === "test") {
@@ -78,6 +86,7 @@ export async function POST(request: Request) {
         const test = await readPrinterTest(shop.shopId, connection);
         if (test === undefined) return reject("Apply the printer test migration first.");
         if (test && busyDispatchStates.includes(printerTestStatus(test))) return NextResponse.json({ ok: true });
+        await clearLoadedPaper(connection, shop.shopId);
         const attemptId = newAttemptId();
         const now = Date.now();
         await connection.execute(`INSERT INTO shop_printer_tests (shop_id, attempt_id, state, updated_ms) VALUES (?, ?, 'requested', ?)
@@ -122,9 +131,12 @@ export async function POST(request: Request) {
         return partial ? reject("This order already has a print request.") : NextResponse.json({ ok: true });
       }
       if (queueBusy) return reject("Another job is being sent to the printer.");
-      if (command === "retry" && awaitingSpoolerUpdate(dispatches, lastSeen)) return reject("Wait for Windows to report on the last print attempt.");
+      const test = await readPrinterTest(shop.shopId, connection);
+      if ((test && busyDispatchStates.includes(printerTestStatus(test))) || awaitingSpoolerUpdate(test ? [...dispatches, test] : dispatches, lastSeen)) {
+        return reject("Wait for Windows to report on the last print attempt.");
+      }
 
-      const [[job]] = await connection.query<(RowDataPacket & { id: number; color_mode: string; status: string; linked: number })[]>(`SELECT j.id, p.color_mode, j.status,
+      const [[job]] = await connection.query<(RowDataPacket & { id: number; paper_size: string; color_mode: string; status: string; linked: number })[]>(`SELECT j.id, p.paper_size, p.color_mode, j.status,
         EXISTS (SELECT 1 FROM shop_printer_job_links WHERE job_id = j.id) AS linked
         FROM print_jobs j JOIN print_settings p ON p.job_id = j.id
         WHERE j.id = ? AND j.shop_id = ? AND j.paid_at IS NOT NULL AND j.status IN ('queued','printing','ready_for_pickup')
@@ -133,16 +145,17 @@ export async function POST(request: Request) {
       if (!job || (!partial && (job.status === "ready_for_pickup" || job.linked))) return reject("This order is no longer in the paid queue.");
       const run = await readCurrentPaperRun(connection, jobId);
       if (run && partial) return reject("Retry the current paper run from the queue, or use Print again for the whole order.");
+      const paper = run?.paper ?? job.paper_size;
+      if (!supportsPaper(printer, paper)) return reject(`Choose a printer that supports ${paper} paper.`);
 
-      let remainingBatch: number[] | null = null;
+      const automation = await readPrintAutomation(shop.shopId, connection);
       if (command === "next") {
-        const automation = await readPrintAutomation(shop.shopId, connection);
-        const batch = automation?.enabled && automation.batchIds
-          ? await nextPaidBatch(shop.shopId, connection, automation.batchIds) : null;
-        const next = batch ? batch[0] : await nextPaidPrint(shop.shopId, connection);
+        if (automation?.enabled) return reject("Auto-print is on. Check the queue before printing manually.");
+        const next = await nextPaidPrint(shop.shopId, connection);
         if (next?.id !== jobId) return reject("The queue changed. Check the next order and try again.");
-        if ((batch || run) && requiredPaperChange(automation?.loadedPaper, next)) return reject("Load the correct paper and confirm it first.");
-        if (batch) remainingBatch = batch.slice(1).map((entry) => entry.id);
+        if (automation && paperChangeNeeded(automation.loadedPaper, paper) && body.loadedPaper !== paper) {
+          return reject(`Confirm that ${paper} paper is loaded first.`);
+        }
       } else if (!fromPickup && !(partial && job.linked && job.status === "printing")) {
         const state = current && effectivePrintState(current);
         if (state !== "failed" && (body.checkedOutput !== true || (state !== "review" && state !== "submitted"))) {
@@ -151,6 +164,9 @@ export async function POST(request: Request) {
       }
       if (run && command === "retry") {
         if (run.index !== body.paperRunIndex || body.loadedPaper !== run.paper) return reject("Confirm the paper for the current print run before retrying.");
+      }
+      if ((command === "next" || body.loadedPaper) && !samePrinter) {
+        return reject("The printer changed. Check the tray again.");
       }
 
       if (job.color_mode === "mixed" && !printer?.mixedColor) return reject("Restart the updated Windows reader to print this mixed-color order.");
@@ -171,10 +187,7 @@ export async function POST(request: Request) {
       }
       const attemptId = newAttemptId();
       const now = Date.now();
-      if (run && command === "retry") {
-        await connection.execute(`INSERT INTO shop_print_automation (shop_id, enabled, loaded_paper) VALUES (?, FALSE, ?)
-          ON DUPLICATE KEY UPDATE loaded_paper = ?`, [shop.shopId, run.paper, run.paper]);
-      }
+      if (automation && body.loadedPaper === paper && (command === "next" || run)) await confirmLoadedPaper(connection, shop.shopId, paper);
       await connection.execute(`INSERT INTO shop_print_dispatches (job_id, shop_id, attempt_id, state, updated_ms)
         VALUES (?, ?, ?, 'requested', ?) ON DUPLICATE KEY UPDATE attempt_id = ?, lease = NULL, state = 'requested', updated_ms = ?, error = NULL`,
         [jobId, shop.shopId, attemptId, now, attemptId, now]);
@@ -189,10 +202,6 @@ export async function POST(request: Request) {
           VALUES (?, 'ready_for_pickup', 'queued', ?, 'Staff requested replacement pages for the paid order.')`, [jobId, session.userId]);
       }
       if (current?.held_ms) await connection.execute("UPDATE shop_print_dispatches SET held_ms = NULL WHERE job_id = ? AND shop_id = ?", [jobId, shop.shopId]);
-      if (remainingBatch) {
-        await connection.execute("UPDATE shop_print_automation SET batch_job_ids = ? WHERE shop_id = ?",
-          [JSON.stringify(remainingBatch), shop.shopId]);
-      }
       return NextResponse.json({ ok: true });
     });
   } catch (failure) {

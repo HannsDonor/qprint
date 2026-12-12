@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
-import type { ResultSetHeader, RowDataPacket } from "mysql2";
+import type { RowDataPacket } from "mysql2";
 import { db } from "@/lib/db";
-import { printerTokenHash, readPrinterReport } from "@/lib/printer-monitor";
+import { forgetPaper } from "@/lib/print-batch";
+import { clearLoadedPaper, printTransaction } from "@/lib/print-dispatch";
+import { printerTokenHash, readPrinterReport, type PrinterMonitorRow } from "@/lib/printer-monitor";
 
 const maxReportBytes = 40_000;
 
@@ -15,9 +17,17 @@ export async function POST(request: Request) {
   if (!report) return NextResponse.json({ error: "Invalid printer report." }, { status: 400 });
   try {
     const hash = printerTokenHash(token);
-    const [result] = await db.execute<ResultSetHeader>(`UPDATE shop_printer_monitors SET snapshot = ?, last_seen_ms = ? WHERE token_hash = ?`,
-      [JSON.stringify(report), Date.now(), hash]);
-    if (result.affectedRows === 0) return NextResponse.json({ error: "Printer reader token was not recognized." }, { status: 401 });
+    // Publish the new printer and invalidate the old tray under the same lock as claims.
+    const saved = await printTransaction(async (connection) => {
+      const [[previous]] = await connection.query<(RowDataPacket & PrinterMonitorRow & { shop_id: number })[]>(
+        "SELECT shop_id, snapshot FROM shop_printer_monitors WHERE token_hash = ? FOR UPDATE", [hash]);
+      if (!previous) return false;
+      if (forgetPaper(previous.snapshot, report)) await clearLoadedPaper(connection, previous.shop_id);
+      await connection.execute("UPDATE shop_printer_monitors SET snapshot = ?, last_seen_ms = ? WHERE shop_id = ?",
+        [JSON.stringify(report), Date.now(), previous.shop_id]);
+      return true;
+    });
+    if (!saved) return NextResponse.json({ error: "Printer reader token was not recognized." }, { status: 401 });
     const canceled = report.jobs.flatMap((job) => job.status === "Canceled" && job.orderCode ? [job.orderCode] : []);
     if (canceled.length) {
       try {

@@ -46,6 +46,7 @@ export function readPrinterReport(value: unknown): PrinterView | null {
   }
   return {
     name: data.name, status: data.status, jobs, canPrint: data.canPrint === true, mixedColor: data.mixedColor === true,
+    readerRunId: typeof data.readerRunId === "string" && /^[a-f\d]{32}$/.test(data.readerRunId) ? data.readerRunId : undefined,
     canTestPrint: data.canTestPrint === true, canCancelPrint: data.canCancelPrint === true,
     installed: Array.isArray(data.installed) ? [...new Set(data.installed.filter((name): name is string =>
       typeof name === "string" && name.length <= 150 && Boolean(name.trim()) && !/[\u0000-\u001f\u007f]/.test(name),
