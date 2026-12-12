@@ -8,7 +8,7 @@ import { readShopHours, readShopPrioritySettings } from "@/lib/shop-print-settin
 
 export class PrintQuoteError extends Error {}
 export class QuoteChangedError extends PrintQuoteError {
-  constructor() { super("The order or price changed. Refresh the quote before taking payment."); }
+  constructor(message = "The order or price changed. Refresh the quote before taking payment.") { super(message); }
 }
 
 export function printAmount(cents: number) {

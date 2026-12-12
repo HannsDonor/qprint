@@ -2,7 +2,7 @@ import "server-only";
 import type { Pool, RowDataPacket } from "mysql2/promise";
 import { orderDocumentExists } from "@/lib/document-storage";
 import { getPrinterMonitor } from "@/lib/printer-monitor";
-import { PrintQuoteError } from "@/lib/print-quote";
+import { PrintQuoteError, QuoteChangedError } from "@/lib/print-quote";
 import { readPaperRuns, type PaperRun } from "@/lib/paper-runs";
 import type { PrinterView } from "@/lib/print-queue";
 
@@ -15,6 +15,20 @@ export function printerSettingsIssue(printer: PrinterView | null, paper: string,
   if (!capabilities.paperSizes.includes(paper)) return `This printer does not support ${paper} paper.`;
   if (color !== "black_white" && !capabilities.color) return "This printer does not support color printing.";
   return null;
+}
+
+export function printerDelay(printer: PrinterView | null | undefined) {
+  if (!printer) return "No live printer connection";
+  if (printer.switchingTo) return "Changing printers";
+  if (!["No issue reported", "Printing", "Busy"].includes(printer.status)) return `Printer reports “${printer.status}”`;
+  if (!printer.canPrint) return "Automatic printing is unavailable";
+  return null;
+}
+
+export function confirmPrinterDelay(delay: string | null, accepted: unknown) {
+  if (delay && delay !== accepted) {
+    throw new QuoteChangedError(`${delay}. Refresh the price and confirm the delay with the customer before payment.`);
+  }
 }
 
 export async function checkOrderBeforePayment(connection: Pick<Pool, "query">, jobId: number, shopId: number, known?: PrintSettings) {
@@ -45,4 +59,5 @@ export async function checkOrderBeforePayment(connection: Pick<Pool, "query">, j
     const issue = printerSettingsIssue(monitor?.printer ?? null, paper, settings.color_mode);
     if (issue) throw new PrintQuoteError(issue);
   }
+  return printerDelay(monitor?.printer);
 }

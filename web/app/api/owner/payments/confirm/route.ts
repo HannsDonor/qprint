@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { cashChange } from "@/lib/counter-cash";
 import { DocumentsUnavailableError } from "@/lib/document-cleanup";
 import { findOwnerShop } from "@/lib/owner-data";
 import { paymongoMerchant } from "@/lib/paymongo";
@@ -6,7 +7,7 @@ import { blocksManualPayment, readPaymongoAttempt } from "@/lib/paymongo-orders"
 import { findPickupOrder, paymentConfirmationError, readPickupDetails } from "@/lib/pickup-order";
 import { printTransaction } from "@/lib/print-dispatch";
 import { assertShopAcceptingOrders, PrintQuoteError, printAmount, QuoteChangedError, quotePrintOrder } from "@/lib/print-quote";
-import { checkOrderBeforePayment } from "@/lib/print-preflight";
+import { checkOrderBeforePayment, confirmPrinterDelay } from "@/lib/print-preflight";
 import { PaymentQueueError, queuePayment } from "@/lib/queue-payment";
 import { isSameOrigin } from "@/lib/same-origin";
 import { canOperateCounter, getOwnerSession } from "@/lib/session";
@@ -45,7 +46,13 @@ export async function POST(request: Request) {
       const total = quote ? printAmount(quote.totalCents) : manual ? printAmount(manual.totalCents) : job.total_price;
       if (body.quotedShopId !== shop.shopId || body.quotedTotalCents !== Math.round(Number(total) * 100)
         || (quote && body.quotedRevision !== quote.revision)) throw new QuoteChangedError();
-      await checkOrderBeforePayment(connection, job.id, shop.shopId, quote?.settings);
+      if (method === "cash" && cashChange(body.tenderedCents, body.quotedTotalCents) === null) {
+        throw new PaymentQueueError("Enter the full amount of cash received.");
+      }
+      if (manual && body.verified !== true) throw new PaymentQueueError("Verify the GCash payment in the shop account.");
+      const delay = await checkOrderBeforePayment(connection, job.id, shop.shopId, quote?.settings);
+      // Manual QR checkout already checked the delay before showing the payment code.
+      if (!manual) confirmPrinterDelay(delay, body.acceptedDelay);
       const receiptNumber = await queuePayment(connection, {
         jobId: job.id, shopId: shop.shopId, quote, total,
         method, confirmedBy: session.userId, reference: null, expiresAt: job.expires_at,

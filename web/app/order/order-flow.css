@@ -689,7 +689,14 @@
 .order-page .uploaded-file-actions .preview-file-button { display: inline-flex; min-width: 44px; align-items: center; justify-content: center; gap: 5px; }
 .order-page .uploaded-file-actions .remove-file-button { width: 44px; }
 .order-page .uploaded-file-actions .file-replace-button { padding-inline: 8px; }
-.uploaded-file[data-upload-state="ready"] .file-replace-button span { display: none; }
+.order-page .review-next { margin-block: 12px; color: var(--qp-muted); font-size: 14px; }
+.order-page .preferred-shop-price .estimate-warning { color: #854808; }
+.order-page .order-shell:has(> .order-submitted) > :is(.order-heading, .recent-orders, .recent-order-button) { display: none; }
+.order-page .order-submitted { display: grid; gap: 16px; width: 100%; padding-block: 18px 0; }
+.order-submitted > .flow-button { justify-self: center; }
+@media (max-width: 900px) {
+  .order-page .order-content[data-review] .order-sidebar { display: none; }
+}
 .order-upload-errors { display: grid; gap: 4px; overflow-wrap: anywhere; }
 
 .order-selected-shop {
@@ -943,6 +950,11 @@
   .file-print-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+@container print-file (max-width: 460px) {
+  .order-page .uploaded-file-main { grid-template-columns: auto minmax(0, 1fr); }
+  .order-page .uploaded-file-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+  .order-page .uploaded-file-actions .preview-file-button { flex: 1; padding-inline: 5px; font-size: 14px; }
+}
 @container print-file (max-width: 270px) {
   .order-page .uploaded-file-main { grid-template-columns: minmax(0, 1fr) auto; }
   .uploaded-file-icon { display: none; }
@@ -1027,7 +1039,6 @@
 .preferred-shop-price p { width: 100%; margin: 0; color: var(--qp-muted); font-size: 14px; }
 
 @media (max-width: 440px) {
-  .order-page .uploaded-file-actions .preview-file-button span { display: none; }
   .order-page .wizard-actions > button { flex-grow: 1; justify-content: center; }
   .order-page .upload-zone { min-height: 0; text-align: center; }
   .order-page .upload-zone:not([data-dragging="true"]) .upload-drop-hint { display: none; }

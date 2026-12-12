@@ -62,8 +62,8 @@ export default function DailySummary({
           <div className="daily-summary-collected">
             <dt>Orders handed over</dt><dd>{collected.toLocaleString("en-PH")}</dd>
           </div>
-          <div><dt>Waiting to print now</dt><dd>{waitingToPrint.toLocaleString("en-PH")}</dd></div>
-          <div><dt>Orders ready now</dt><dd>{readyForPickup.toLocaleString("en-PH")}</dd></div>
+          <div><dt>Today’s orders waiting to print</dt><dd>{waitingToPrint.toLocaleString("en-PH")}</dd></div>
+          <div><dt>Today’s orders ready</dt><dd>{readyForPickup.toLocaleString("en-PH")}</dd></div>
         </dl>
       </dialog>
     </>

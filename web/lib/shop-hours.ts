@@ -11,6 +11,12 @@ export function emptyShopHours(value: ShopHours[ShopDay] = null): ShopHours {
   return Object.fromEntries(shopDays.map((day) => [day, value && { ...value }])) as ShopHours;
 }
 
+export function applyToWeekdays(hours: ShopHours): ShopHours {
+  const next = { ...hours };
+  for (const day of shopDays.slice(2, 6)) next[day] = hours.Monday && { ...hours.Monday };
+  return next;
+}
+
 export function parseShopHours(value: unknown): ShopHours | null {
   if (!value || typeof value !== "object") return null;
   const hours = emptyShopHours();

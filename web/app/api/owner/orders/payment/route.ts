@@ -63,7 +63,11 @@ export async function POST(request: Request) {
         VALUES (?, ?, 'failed', ?, 'Payment was marked failed by the shop owner.')`, [job.id, job.status, session.userId]);
     } else {
       await assertShopAcceptingOrders(connection, job.shop_id, true);
-      await checkOrderBeforePayment(connection, job.id, job.shop_id);
+      const delay = await checkOrderBeforePayment(connection, job.id, job.shop_id);
+      if (delay && body.acceptedDelay !== delay) {
+        await connection.rollback();
+        return NextResponse.json({ delay, error: "Confirm the printing delay with the customer." }, { status: 409 });
+      }
       const now = await retainDocumentsForPrinting(connection, job.id);
       if (job.expires_at && job.expires_at <= now) throw new Error("This print order has expired.");
       await connection.execute(`UPDATE payments SET payment_status = 'paid', payment_method = ?, paid_at = ?, confirmed_by = ?

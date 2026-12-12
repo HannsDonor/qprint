@@ -1,13 +1,10 @@
 import { Suspense } from "react";
-import Link from "next/link";
 import OwnerShell from "@/components/owner-shell";
+import { db } from "@/lib/db";
 import { getOwnerContext, getOwnerServices } from "@/lib/owner-data";
 import { paymongoMerchant } from "@/lib/paymongo";
-import ServiceCreateForm from "./service-create-form";
-import PaymentQrForm from "./payment-qr-form";
-import { db } from "@/lib/db";
 import { readShopHours, readShopPresets, readShopPrioritySettings } from "@/lib/shop-print-settings";
-import { HoursForm, PresetsForm, PriorityForm } from "./shop-print-forms";
+import ServicesSettings from "./services-settings";
 
 async function ServicesContent() {
   const owner = await getOwnerContext();
@@ -16,35 +13,18 @@ async function ServicesContent() {
     getOwnerServices(owner.shopId), readShopHours(db, [owner.shopId]), readShopPresets(db, owner.shopId),
     readShopPrioritySettings(db, [owner.shopId]),
   ]);
-  const priority = prioritySettings.get(owner.shopId);
-  const prices = new Map((services[0]?.prices ?? []).map((price) => [price.color_mode, price]));
-  const initialPrices = {
-    black_white: prices.get("black_white")?.price ?? "0.00",
-    colored: prices.get("colored")?.price ?? "0.00",
-  };
-
+  const prices = services[0]?.prices ?? [];
+  const bw = prices.find(rate => rate.color_mode === "black_white");
+  const color = prices.find(rate => rate.color_mode === "colored");
   return <OwnerShell active="services">
-    <div className="owner-page-content">
-      <header className="owner-page-heading"><h1>Services &amp; pricing</h1>
-        <Link href="/owner/storefront" className="owner-secondary-link">Customize storefront</Link>
-      </header>
-      <div className="owner-settings-grid">
-        <section className="owner-settings-panel" aria-labelledby="print-rates-title">
-          <h2 id="print-rates-title">Printing prices</h2>
-          <p>Set what customers pay per page. New prices apply to future orders.</p>
-          <ServiceCreateForm initialPrices={initialPrices} />
-        </section>
-        <PriorityForm initialEnabled={priority?.enabled ?? false} initialFee={((priority?.feeCents ?? 0) / 100).toFixed(2)} />
-        <section className="owner-settings-panel" aria-labelledby="payment-qr-title">
-          <h2 id="payment-qr-title">{paymongo ? "PayMongo QR Ph" : "GCash payment QR"}</h2>
-          {paymongo
-            ? <p>The counter generates a QR for each order and confirms payment automatically. {paymongo.live ? "Live mode." : "Test mode."}</p>
-            : <><p>Customers scan this code at the counter to pay by GCash.</p><PaymentQrForm /></>}
-        </section>
-        <HoursForm initialHours={hours.get(owner.shopId) ?? null} acceptsOrders={owner.shopActive} />
-        <PresetsForm initialPresets={presets} />
-      </div>
-    </div>
+    <ServicesSettings key={owner.shopId} initialActive={owner.shopActive} initialTime={new Date().getTime()}
+      initialHours={hours.get(owner.shopId) ?? null} initialPresets={presets}
+      initialRates={{
+        prices: { black_white: bw?.price ?? "0.00", colored: color?.price ?? "0.00" },
+        availability: { black_white: bw?.is_available === 1 && Number(bw.price) > 0, colored: color?.is_available === 1 && Number(color.price) > 0 },
+      }}
+      priority={prioritySettings.get(owner.shopId) ?? { enabled: false, feeCents: 0 }}
+      paymongo={paymongo ? (paymongo.live ? "Live" : "Test") : null} />
   </OwnerShell>;
 }
 

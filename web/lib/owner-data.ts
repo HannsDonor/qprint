@@ -70,10 +70,16 @@ const ownerOrderStatusSql = `CASE WHEN j.paid_at IS NOT NULL AND j.status IN ('q
   AND NOT (${printableOrderFilesSql}) THEN 'files_unavailable' ELSE j.status END`;
 const ownerDocumentNameSql = `CASE WHEN j.status <> 'completed' AND (${printableOrderFilesSql})
   THEN (SELECT d.original_filename FROM documents d WHERE d.job_id = j.id ORDER BY d.id LIMIT 1) END`;
+const orderPeriodSql = "j.created_at >= FROM_UNIXTIME(?) AND j.created_at < FROM_UNIXTIME(?)";
+
+function orderBounds({ start, end }: { start: Date; end: Date }) {
+  return [start.getTime() / 1000, end.getTime() / 1000];
+}
 
 export async function getOwnerDashboardData(shopId: number, period?: string | string[], date?: string | string[]) {
   const now = new Date();
   const range = getDashboardPeriod(period, date, now);
+  const today = orderBounds(getDashboardPeriod("day", undefined, now));
   const { start, end } = range;
   const bucketFormat = range.period === "day" ? "%Y-%m-%d %H" : "%Y-%m-%d";
   const [[metricsRows], [recentJobs], [payments]] = await Promise.all([
@@ -83,14 +89,17 @@ export async function getOwnerDashboardData(shopId: number, period?: string | st
         COALESCE(SUM(status = 'awaiting_payment'), 0) AS awaitingPayment,
         COALESCE(SUM(paid_at IS NOT NULL AND status IN ('paid', 'queued') AND (${printableOrderFilesSql})), 0) AS waitingToPrint,
         COALESCE(SUM(status = 'ready_for_pickup'), 0) AS readyForPickup,
-        COUNT(CASE WHEN UNIX_TIMESTAMP(created_at) >= ? AND UNIX_TIMESTAMP(created_at) < ? THEN 1 END) AS received,
-        COUNT(CASE WHEN status = 'completed' AND completed_at >= ? AND completed_at < ? THEN 1 END) AS collected
-      FROM print_jobs j WHERE shop_id = ?`, [now, start.getTime() / 1000, end.getTime() / 1000, start, end, shopId]),
+        (SELECT COUNT(*) FROM print_jobs j WHERE j.shop_id = ? AND ${orderPeriodSql}) AS received,
+        (SELECT COUNT(*) FROM print_jobs WHERE shop_id = ? AND status = 'completed'
+          AND completed_at >= ? AND completed_at < ?) AS collected
+      FROM print_jobs j WHERE j.shop_id = ? AND ${orderPeriodSql}`,
+    [now, shopId, ...orderBounds(range), shopId, start, end, shopId, ...today]),
     db.query<(RowDataPacket & {
       job_code: string; status: string; total_price: string; created_at_seconds: number; document_name: string | null;
     })[]>(`SELECT j.job_code, ${ownerOrderStatusSql} AS status, j.total_price, UNIX_TIMESTAMP(j.created_at) AS created_at_seconds,
         ${ownerDocumentNameSql} AS document_name
-      FROM print_jobs j WHERE j.shop_id = ? ORDER BY j.created_at DESC LIMIT 6`, [now, now, shopId]),
+      FROM print_jobs j WHERE j.shop_id = ? AND ${orderPeriodSql}
+      ORDER BY j.created_at DESC, j.id DESC LIMIT 6`, [now, now, shopId, ...today]),
     db.query<(RowDataPacket & { bucket: string; method: string; amount: string; paymentCount: number })[]>(
       `SELECT DATE_FORMAT(DATE_ADD(p.paid_at, INTERVAL 8 HOUR), ?) AS bucket, p.payment_method AS method,
         SUM(p.amount) AS amount, COUNT(*) AS paymentCount
@@ -287,9 +296,8 @@ export async function getOwnerOrders(shopId: number, query: Record<string, strin
   const page = typeof query.page === "string" && /^[1-9]\d{0,6}$/.test(query.page) ? Number(query.page) : 1;
   const pageSize = 25;
   // created_at is a MySQL timestamp. Use the same Manila boundaries as dashboard receipts.
-  const range = history && !date ? "j.created_at < FROM_UNIXTIME(?)"
-    : "j.created_at >= FROM_UNIXTIME(?) AND j.created_at < FROM_UNIXTIME(?)";
-  const dates = history && !date ? [day.start.getTime() / 1000] : [day.start.getTime() / 1000, day.end.getTime() / 1000];
+  const range = history && !date ? "j.created_at < FROM_UNIXTIME(?)" : orderPeriodSql;
+  const dates = history && !date ? [day.start.getTime() / 1000] : orderBounds(day);
   const [rows] = await db.query<(RowDataPacket & {
     id: number; job_code: string; status: string;
     total_price: string; created_seconds: number; paid_at: Date | null; expires_at: Date | null;

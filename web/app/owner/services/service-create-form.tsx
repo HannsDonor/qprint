@@ -1,78 +1,49 @@
 "use client";
 
-import { CircleCheck } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { printColors, printColorLabels } from "@/lib/print-colors";
+import { parsePrintRates, type PrintRates } from "@/lib/print-rates";
+import { SaveActions, ShopPrintSwitch, useSettingsSave } from "./settings-controls";
 
-type InitialPrices = { black_white: string; colored: string };
+export default function ServiceCreateForm({ rates, onSaved }: { rates: PrintRates; onSaved: (rates: PrintRates) => void }) {
+  const [prices, setPrices] = useState(rates.prices);
+  const [availability, setAvailability] = useState(rates.availability);
+  const state = useSettingsSave(printColors.some(mode =>
+    prices[mode] !== rates.prices[mode] || availability[mode] !== rates.availability[mode]));
+  const parsed = parsePrintRates({ prices, availability });
 
-const printModes = [
-  { key: "black_white", label: "Black & white" },
-  { key: "colored", label: "Color" },
-] as const;
-
-export default function ServiceCreateForm({ initialPrices }: { initialPrices: InitialPrices }) {
-  const router = useRouter();
-  const [prices, setPrices] = useState(initialPrices);
-  const [savedPrices, setSavedPrices] = useState(initialPrices);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [savedThisVisit, setSavedThisVisit] = useState(false);
-  const hasChanges = prices.black_white !== savedPrices.black_white || prices.colored !== savedPrices.colored;
-  const hasSavedPrice = Number(savedPrices.black_white) > 0 || Number(savedPrices.colored) > 0;
-
-  function updatePrice(mode: keyof InitialPrices, value: string) {
-    setError("");
-    setPrices((current) => ({ ...current, [mode]: value }));
-  }
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !hasChanges) return;
-    setError("");
-    setBusy(true);
-    try {
+    if (!state.dirty || "error" in parsed) return;
+    void state.save(async () => {
       const response = await fetch("/api/owner/services", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prices }),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(parsed),
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error ?? "Could not save printing prices.");
-      setSavedPrices(prices);
-      setSavedThisVisit(true);
-      router.refresh();
-    } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Could not save printing prices.");
-    } finally {
-      setBusy(false);
-    }
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? "Could not save printing prices.");
+      setPrices(parsed.prices);
+      onSaved(parsed);
+    });
   }
 
-  return <form className="print-rates-form" onSubmit={submit} aria-busy={busy}>
-    <p id="print-rate-help" className="print-rate-help">Enter ₱0.00 to turn off a printing option.</p>
-    <div className="print-rates-fields">
-      {printModes.map(({ key, label }) => <div className="print-rate-field" key={key}>
-        <label htmlFor={`rate-${key}`}>{label}</label>
-        <div className="print-rate-input">
+  return <section className="owner-settings-panel" aria-labelledby="print-rates-title">
+    <h3 id="print-rates-title">Printing prices</h3>
+    <p>Set a price per page. Turning an option off keeps its price.</p>
+    <form className="shop-print-form" onSubmit={submit} aria-busy={state.busy} onChange={state.reset}>
+      {printColors.map(mode => <div className="print-rate-field" key={mode}>
+        <ShopPrintSwitch label={printColorLabels[mode]} checked={availability[mode]} disabled={state.busy}
+          onChange={enabled => {
+            setAvailability({ ...availability, [mode]: enabled });
+            if (!enabled) setPrices({ ...prices, [mode]: rates.prices[mode] });
+          }} />
+        <label className="print-rate-input">
           <span aria-hidden="true">₱</span>
-          <input id={`rate-${key}`} type="number" min="0" max="99999999.99" step="0.01" inputMode="decimal" required disabled={busy}
-            value={prices[key]} onChange={(event) => updatePrice(key, event.target.value)}
-            aria-describedby="print-rate-help" placeholder="0.00" />
-        </div>
+          <input type="number" min="0.01" max="99999999.99" step="0.01" inputMode="decimal" required
+            aria-label={printColorLabels[mode] + " price per page"} disabled={state.busy || !availability[mode]}
+            value={prices[mode]} onChange={event => setPrices({ ...prices, [mode]: event.target.value })} />
+        </label>
       </div>)}
-    </div>
-    {error && <p className="service-form-error" role="alert">{error}</p>}
-    <div className="service-form-footer">
-      <div className="service-price-status" role="status" aria-atomic="true">
-        {!busy && hasChanges && <span>Unsaved changes</span>}
-        {!busy && !hasChanges && (savedThisVisit || hasSavedPrice) && (
-          <span className="service-price-saved"><CircleCheck size={21} aria-hidden="true" /> Prices saved</span>
-        )}
-      </div>
-      <button className="service-submit" type="submit" disabled={busy || !hasChanges}>
-        {busy ? "Saving…" : "Save prices"}
-      </button>
-    </div>
-  </form>;
+      {"error" in parsed && <p className="settings-error" role="alert">{parsed.error}</p>}
+      <SaveActions state={state} label="Save prices" invalid={"error" in parsed} />
+    </form>
+  </section>;
 }

@@ -4,6 +4,8 @@ import { buildPrintPdf, printTransaction } from "@/lib/print-dispatch";
 import { blocksManualPayment, readPaymongoAttempt } from "@/lib/paymongo-orders";
 import { assertEditableFiles, OrderSettingsError, readOrderPrintSettings, saveOrderPrintSettings, settingsEditorData } from "@/lib/order-print-settings";
 import { readShopPresets } from "@/lib/shop-print-settings";
+import { readShopPrintRates } from "@/lib/print-shops";
+import { supportsPrintColor } from "@/lib/print-rates";
 import { isSameOrigin } from "@/lib/same-origin";
 import { canOperateCounter, getOwnerSession } from "@/lib/session";
 
@@ -40,14 +42,16 @@ export async function POST(request: Request) {
       if (body.action === "read") return reply(settingsEditorData(current));
       if (body.revision !== current.revision) return reply({ error: "The order changed. Reopen its print settings and check them first." }, 409);
 
-      if (body.action === "preset" && shopId !== undefined) {
-        const preset = (await readShopPresets(connection, shopId)).find(({ name }) => name === body.preset);
-        if (!preset) return reply({ error: "This print preset is unavailable." }, 409);
-        await saveOrderPrintSettings(connection, order.id, current, { ...preset, copies: current.settings.copies });
-      } else if (shopId !== undefined) {
-        await saveOrderPrintSettings(connection, order.id, current, {
-          paper: body.paper, orientation: body.orientation, color: body.color, copies: current.settings.copies,
-        });
+      if (shopId !== undefined) {
+        const edits = body.action === "preset"
+          ? (await readShopPresets(connection, shopId)).find(({ name }) => name === body.preset)
+          : { paper: body.paper, orientation: body.orientation, color: body.color };
+        if (!edits) return reply({ error: "This print preset is unavailable." }, 409);
+        const colors = (await readShopPrintRates(shopId, connection)).map(rate => rate.mode);
+        if (!supportsPrintColor(colors, edits.color === "keep" ? current.settings.color_mode : edits.color)) {
+          return reply({ error: "This printing option is unavailable. Refresh the quote and choose an enabled option." }, 409);
+        }
+        await saveOrderPrintSettings(connection, order.id, current, { ...edits, copies: current.settings.copies });
       } else {
         const pageSelectionChanged = await saveOrderPrintSettings(connection, order.id, current, body);
         if (pageSelectionChanged) {

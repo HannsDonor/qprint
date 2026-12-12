@@ -25,7 +25,7 @@ export async function POST(request: Request) {
     if (!merchant) return reply({ error: "QR Ph setup is incomplete for this shop." }, 409);
     if (body.action === "start") {
       const attempt = await reservePaymongoOrder({ merchant, shopId: shop.shopId, pickup, totalCents: body.quotedTotalCents,
-        quotedShopId: body.quotedShopId, quotedRevision: body.quotedRevision });
+        quotedShopId: body.quotedShopId, quotedRevision: body.quotedRevision, acceptedDelay: body.acceptedDelay });
       const payment = await syncPaymongoOrder(attempt.job_id, shop.shopId, merchant, { start: true, intentId: attempt.intent_id });
       return reply({ payment });
     }

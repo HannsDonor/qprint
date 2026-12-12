@@ -545,8 +545,7 @@
 .owner-page-content > .scanner-panel .scanner-actions { justify-content: center; gap: 16px; }
 .counter-workspace .scanner-controls { grid-template-columns: 1fr; }
 .shop-payment-qr-image { display: block; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
-.counter-payment-qr, .payment-qr-form { display: grid; justify-items: start; gap: 10px; }
-.payment-qr-form input[type="file"] { height: auto; min-height: 40px; padding-block: 6px; }
+.counter-payment-qr { display: grid; justify-items: start; gap: 10px; }
 
 .print-lane {
   container: print-panel / inline-size;
@@ -824,11 +823,11 @@ button.print-lane-summary:active { background: rgb(25 98 63 / 12%); }
   .order-cell-status { grid-area: 3 / 2; }
   :is(.order-cell-payment, .order-cell-date) { grid-area: 4 / 1 / auto / -1; text-align: left; }
 }
-.owner-app :is(.owner-primary-link, .owner-secondary-link, .service-submit, .print-next-button, .payment-qr-form button, .scanner-panel button) {
+.owner-app :is(.owner-primary-link, .owner-secondary-link, .service-submit, .print-next-button, .scanner-panel button) {
   border-radius: var(--qp-control-radius);
   transition: background-color var(--qp-fast), border-color var(--qp-fast), scale var(--qp-fast) var(--qp-ease);
 }
-.owner-app :is(.owner-primary-link, .owner-secondary-link, .service-submit, .print-next-button, .payment-qr-form button, .scanner-panel button):not(:disabled):active { scale: .98; }
+.owner-app :is(.owner-primary-link, .owner-secondary-link, .service-submit, .print-next-button, .scanner-panel button):not(:disabled):active { scale: .98; }
 .owner-app :is(.scanner-order-summary, .scanner-success, .scanner-manual-fields) {
   animation: qp-enter var(--qp-enter) var(--qp-ease) backwards;
 }
@@ -848,22 +847,18 @@ button.print-lane-summary:active { background: rgb(25 98 63 / 12%); }
   border-radius: var(--qp-radius);
   background: var(--paper);
 }
-.owner-settings-panel h2 {
+.owner-settings-panel h3 {
   margin: 0 0 6px;
   font-size: clamp(21px, 2vw, 25px);
   font-weight: 650;
   letter-spacing: -.02em;
 }
-.owner-settings-panel > p,
-.print-rate-help {
+.owner-settings-panel p {
   margin: 0;
   color: var(--qp-muted);
   font-size: 16px;
   line-height: 1.5;
 }
-.print-rates-form,
-.owner-settings-panel .payment-qr-form { margin-top: 20px; }
-.print-rates-fields { display: grid; gap: 8px; margin-top: 10px; }
 .print-rate-field {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(86px, 42%);
@@ -896,25 +891,8 @@ button.print-lane-summary:active { background: rgb(25 98 63 / 12%); }
   font-size: 17px;
   font-variant-numeric: tabular-nums;
 }
-.print-rates-form .service-form-footer {
-  min-height: 56px;
-  justify-content: space-between;
-  margin-top: 12px;
-  padding-top: 0;
-  border: 0;
-}
-.print-rates-form .service-price-status:empty { display: none; }
-.print-rates-form .service-submit { min-height: 44px; margin-left: auto; }
 .service-price-saved { animation: qp-fade var(--qp-fast) ease-out backwards; }
 .service-price-saved svg { animation: qp-check var(--qp-enter) var(--qp-ease) backwards; }
-.owner-settings-panel .payment-qr-form > p:not([role]) {
-  margin: 0;
-  padding: 9px 12px;
-  border-radius: 8px;
-  background: var(--qp-surface);
-  color: var(--qp-muted);
-}
-.owner-settings-panel .payment-qr-form > label { max-width: 100%; }
 
 @media (max-width: 1040px) {
   .counter-workspace { grid-template-columns: 1fr; }

@@ -4,7 +4,7 @@ import { paymongoMerchant } from "@/lib/paymongo";
 import { blocksManualPayment, readPaymongoAttempt } from "@/lib/paymongo-orders";
 import { findPickupOrder, paymentConfirmationError, readPickupDetails } from "@/lib/pickup-order";
 import { printTransaction } from "@/lib/print-dispatch";
-import { checkOrderBeforePayment } from "@/lib/print-preflight";
+import { checkOrderBeforePayment, confirmPrinterDelay } from "@/lib/print-preflight";
 import { assertShopAcceptingOrders, PrintQuoteError, QuoteChangedError, quotePrintOrder } from "@/lib/print-quote";
 import { isSameOrigin } from "@/lib/same-origin";
 import { canOperateCounter, getOwnerSession } from "@/lib/session";
@@ -42,7 +42,7 @@ export async function POST(request: Request) {
       if (body.quotedShopId !== shop.shopId || body.quotedTotalCents !== totalCents || (quote && body.quotedRevision !== quote.revision)) {
         throw new QuoteChangedError();
       }
-      await checkOrderBeforePayment(connection, order.id, shop.shopId, quote?.settings);
+      confirmPrinterDelay(await checkOrderBeforePayment(connection, order.id, shop.shopId, quote?.settings), body.acceptedDelay);
       await connection.execute("UPDATE print_jobs SET manual_qr_payment = ? WHERE id = ?",
         [JSON.stringify({ shopId: shop.shopId, totalCents, quote }), order.id]);
       return reply({ ok: true });

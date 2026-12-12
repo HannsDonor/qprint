@@ -1,25 +1,65 @@
-.shop-print-form, .shop-hours-fields, .shop-preset-list {
-  display: grid;
-  gap: 0.75rem;
-}
-
-.shop-order-availability {
+.services-settings .owner-page-heading,
+.shop-order-availability,
+.settings-row,
+.settings-actions,
+.payment-method,
+.qr-upload,
+.weekday-action {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
-  margin: 12px 0;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--line);
+  gap: 12px 18px;
 }
 
-.shop-order-availability h3 { font-size: 15px; font-weight: 650; }
-.shop-order-availability p { color: var(--qp-muted); font-size: 14px; }
-.shop-order-availability button { min-height: 44px; }
-.shop-order-availability [role="alert"] { flex: 1 1 100%; }
+.shop-order-availability { gap: 10px; }
+.settings-row, .payment-method { justify-content: space-between; }
+.services-settings button { min-height: 44px; padding-inline: 16px; border-radius: var(--qp-control-radius); }
+.services-settings button[type="button"] { border-color: var(--qp-action-border); color: var(--green-dark); }
+.services-settings button[type="button"]:hover { background: var(--qp-action-tint); }
 
-.shop-priority-form { margin-top: 16px; }
+.settings-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: var(--mint);
+  color: var(--green-dark);
+  font-size: 14px;
+  font-weight: 600;
+}
+.settings-badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.settings-badge[data-muted="true"] { background: #fff3da; color: #805517; }
+.services-group { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.services-group + .services-group { margin-top: 32px; }
+.services-group > h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -.025em;
+  color: var(--green-dark);
+}
+.services-group > h2 svg { width: 22px; }
+.services-group .owner-settings-panel h3 { font-size: 20px; }
+.services-group .owner-settings-panel p { font-size: 15px; }
+.services-group .owner-settings-grid { align-items: stretch; }
+.owner-settings-grid .owner-settings-panel { display: flex; flex-direction: column; }
+.owner-settings-grid .shop-print-form { flex: 1; }
+.shop-print-form { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.shop-print-form:not(:first-child) { margin-top: 18px; }
+.settings-actions { gap: 8px; margin-top: auto; padding-top: 8px; justify-content: flex-end; }
+.settings-status, .services-settings small { color: var(--qp-muted); font-size: 14px; }
+.settings-status { font-weight: 550; }
+.settings-status:empty { display: none; }
+.settings-actions .settings-status { margin-right: auto; }
+.settings-status .service-price-saved { background: transparent; min-height: 0; padding: 0; gap: 5px; }
+.services-settings .owner-settings-panel p.settings-error, .services-settings .shop-order-availability .settings-error {
+  flex-basis: 100%;
+  color: #993428;
+  font-size: 14px;
+}
 
 .shop-print-switch {
   display: flex;
@@ -64,82 +104,80 @@
 .shop-print-switch input:checked + .shop-print-track::before { transform: translateX(18px); }
 .shop-print-switch input:focus-visible + .shop-print-track { outline: 2px solid var(--green-dark); outline-offset: 3px; }
 
-.shop-priority-fee { display: grid; gap: 5px; width: min(100%, 13rem); font-size: 14px; font-weight: 600; }
-.shop-priority-fee input { font-weight: 400; font-variant-numeric: tabular-nums; }
 
-.shop-print-actions, .shop-preset-list li {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
+.services-settings .print-rate-field { grid-template-columns: minmax(0, 1fr) minmax(7rem, 31%); font-weight: 600; }
+.services-settings .print-rate-field label { font-size: 16px; }
+.print-rate-field .shop-print-switch, .shop-hours-day .shop-print-switch {
+  border: 0;
+  min-height: 44px;
+  padding: 0;
+  background: transparent;
 }
+.print-rate-field .shop-print-switch { flex-direction: row-reverse; justify-content: flex-end; }
+.print-rate-input input { font-weight: 500; }
+.print-rate-input:has(input:disabled) { background: transparent; border-color: var(--line); }
+.print-rate-input input:disabled { color: var(--qp-muted); }
 
-.shop-print-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr));
-  align-items: center;
-  gap: 0.5rem;
-}
+.payment-method { padding: 16px 0; }
+.payment-method h4 { font-weight: 650; margin-bottom: 3px; }
+.payment-method + form, .shop-preset-list li { border-top: 1px solid var(--line); }
+.qr-upload { background: var(--qp-surface); padding: 14px; border-radius: var(--qp-control-radius); }
+.qr-upload img { object-fit: contain; height: 112px; background: var(--paper); border-radius: 8px; }
+.qr-upload small, .shop-preset-list small { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+.qr-upload > div { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; min-width: 0; }
+.qr-upload + .settings-actions { padding-top: 14px; }
 
+.shop-hours-fields { display: grid; grid-template-columns: minmax(0, 1fr); }
 .shop-hours-day {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--qp-control-radius);
+  gap: 8px 20px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
 }
-
-.shop-hours-day .shop-print-switch {
-  flex: 1 1 9.25rem;
-  min-height: 44px;
-  padding: 4px 6px;
-  border: 0;
-  background: transparent;
-}
-
+.shop-hours-day .shop-print-switch { flex: 0 1 160px; }
 .shop-hours-time-fields {
   display: grid;
-  flex: 1 1 13rem;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.5rem;
+  flex: 0 1 330px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
   min-width: 0;
 }
-
-.shop-hours-closed { color: var(--qp-muted); font-size: 14px; }
-
-.shop-hours-day input[type="time"],
-.shop-priority-fee input {
+.shop-hours-closed { flex: 0 1 330px; }
+.shop-hours-closed, .shop-hours-time-fields span { font-size: 14px; color: var(--qp-muted); }
+.shop-hours-day input[type="time"] {
   width: 100%;
   min-width: 0;
   min-height: 44px;
   border: 1px solid var(--qp-control-border);
   border-radius: var(--qp-control-radius);
-  padding: 0.4rem;
+  padding: 4px;
   background: var(--qp-field);
-  box-shadow: var(--qp-field-shadow);
   color: var(--ink);
   font-size: 16px;
 }
+.weekday-action { gap: 6px 12px; }
+.shop-preset-list { padding: 0; margin: 16px 0 0; list-style: none; }
+.shop-preset-list li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 14px 0; }
+.shop-preset-list li > div { flex: 1 1 10rem; overflow-wrap: anywhere; }
+.shop-print-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(165px, 100%), 1fr)); gap: 12px; }
 
-.shop-preset-list {
-  margin: 0.75rem 0;
-  padding: 0;
-  list-style: none;
+@media (min-width: 931px) {
+  .owner-settings-grid .shop-print-form > .shop-print-switch { min-height: 66px; }
 }
 
-.shop-preset-list li > div {
-  flex: 1 1 8rem;
-  overflow-wrap: anywhere;
+@media (max-width: 640px) {
+  .services-settings .owner-page-heading { align-items: flex-start; }
+  .shop-hours-day .shop-print-switch, .shop-hours-time-fields { flex: 1 1 100%; }
+  .shop-hours-day { gap: 6px; }
+  .settings-actions .settings-status:not(:empty) { flex-basis: 100%; }
+  .shop-preset-list li > div { flex-basis: 100%; }
+  .weekday-action { margin-top: 6px; }
 }
-
-.shop-preset-list small {
-  display: block;
-  color: var(--ink);
-}
-
-@media (max-width: 620px) {
-  .shop-print-actions > button, .shop-preset-list button { min-height: 44px; }
-  .shop-print-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 425px) {
+  .services-settings .print-rate-field { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .print-rate-field .shop-print-switch { flex-direction: row; justify-content: space-between; }
+  .services-settings .settings-row .shop-print-switch { width: 100%; }
 }

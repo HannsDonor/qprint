@@ -27,6 +27,7 @@ export default function PrintEstimates({ shops, runs, preferredShopId, priority 
     {preferred && <div className="preferred-shop-price">
       <div>
         <strong>{preferred.name}</strong><small>{preferred.address}</small>
+        {preferred.availability.open && !preferred.live?.available && <small className="estimate-warning">Printer availability unconfirmed. Check the wait with staff before paying.</small>}
         {!preferred.availability.open && <small>{nextOpeningMessage(preferred.availability.opensAt)}</small>}
       </div>
       {preferredTotal !== null ? <div className="estimate-amount"><b>{money.format(preferredTotal / 100)}</b>

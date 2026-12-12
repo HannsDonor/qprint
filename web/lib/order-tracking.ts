@@ -15,7 +15,9 @@ export type TrackedOrder = {
   notice: string | null;
   ordersAhead: number | null;
   progress: LivePrintProgress | null;
-  files: { id: number; name: string; pages: string | null }[];
+  files: { id: number; name: string; pages: string | null; settings?: string }[];
+  payment?: { method: string; totalCents: number; review: boolean } | null;
+  receipt?: { number: string | null; method: string; paidAt: string; total: string; priorityFee: string } | null;
   reprintUntil: string | null;
   expiresAt: string | null;
   pickupAlertKey: string | null;

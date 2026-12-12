@@ -7,6 +7,7 @@ import { findPickupOrder, paymentConfirmationError, readPickupDetails } from "@/
 import { assertShopAcceptingOrders, PrintQuoteError, printAmount, quotePrintOrder } from "@/lib/print-quote";
 import { readOrderPrintSettings } from "@/lib/order-print-settings";
 import { readShopPresets } from "@/lib/shop-print-settings";
+import { readShopPrintRates } from "@/lib/print-shops";
 import { checkOrderBeforePayment } from "@/lib/print-preflight";
 import { isSameOrigin } from "@/lib/same-origin";
 import { canOperateCounter, getOwnerSession } from "@/lib/session";
@@ -44,18 +45,31 @@ export async function POST(request: Request) {
     if (manual && manual.shopId !== shop.shopId) return NextResponse.json({ error: "This order has a GCash payment open at another shop." }, { status: 409 });
     let quote = reserved?.quote_snapshot ?? manual?.quote ?? null;
     let checkoutIssue: string | null = null;
+    let delay: string | null = null;
     const editable = order.status === "awaiting_payment" && order.shop_id === null && !reserved && !manual;
     const settings = editable ? await readOrderPrintSettings(db, order.id) : null;
+    const [rates, presets] = await Promise.all([
+      settings ? readShopPrintRates(shop.shopId) : [],
+      settings && !settings.paperRuns.length ? readShopPresets(db, shop.shopId) : [],
+    ]);
+    const availableColors = rates.map(rate => rate.mode);
     if (order.status === "awaiting_payment" && !reserved && !manual) {
       try {
         if (order.shop_id === null) quote = await quotePrintOrder(db, order.id, shop.shopId);
         else await assertShopAcceptingOrders(db, shop.shopId);
-        await checkOrderBeforePayment(db, order.id, shop.shopId, quote?.settings);
+        delay = await checkOrderBeforePayment(db, order.id, shop.shopId, quote?.settings);
       } catch (failure) {
         if (!(failure instanceof PrintQuoteError)) throw failure;
         checkoutIssue = failure.message;
       }
     }
+    const hasPaymentQr = order.status === "awaiting_payment" && !reserved && (manual || !paymongoMerchant(shop.shopId))
+      ? await db.query("SELECT 1 FROM shop_payment_qr WHERE shop_id = ? LIMIT 1", [shop.shopId])
+        .then(([rows]) => Array.isArray(rows) && rows.length > 0)
+        .catch((error: { code?: string }) => {
+          if (error.code === "ER_NO_SUCH_TABLE") return false;
+          throw error;
+        }) : false;
     return NextResponse.json({
       jobCode: order.job_code, shopId: shop.shopId, priority: order.print_type === "priority",
       priorityFeeCents: quote?.priorityFeeCents ?? Math.round(Number(order.priority_fee) * 100),
@@ -66,8 +80,9 @@ export async function POST(request: Request) {
         items: quote.items.map(({ paper, mode, quantity, unitPriceCents, subtotalCents }) => ({ paper, mode, quantity, unitPriceCents, subtotalCents })),
       } : null,
       settings: settings?.settings ?? null, settingsRevision: settings?.revision ?? null,
-      presets: settings && !settings.paperRuns.length ? await readShopPresets(db, shop.shopId) : [],
-      manualPaymentOpen: Boolean(manual), checkoutIssue,
+      availableColors,
+      presets: presets.filter(preset => availableColors.includes(preset.color)),
+      manualPaymentOpen: Boolean(manual), checkoutIssue, delay, hasPaymentQr,
       shopName: shop.shopName, inQueue, collected, pickupJobId: readyForPickup ? order.id : null,
       paymongoEnabled: Boolean(paymongoMerchant(shop.shopId)),
       qrPayment: reserved ? counterPaymongoPayment(reserved) : null,

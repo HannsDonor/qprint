@@ -94,3 +94,37 @@
 }
 .track-link-actions > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .track-link-actions p { color: var(--qp-muted); font-size: 14px; }
+
+.order-page .track-shell { width: 100%; max-width: 680px; margin-inline: auto; }
+.order-page .track-card { padding: clamp(16px, 4vw, 32px); gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.track-card :is(.track-qr, .track-receipt, .track-payment-pending) {
+  display: grid;
+  width: 100%;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--qp-surface);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.track-card .track-qr > svg { background: white; border-radius: 10px; max-width: 100%; height: auto; }
+.track-qr-copy strong { font-size: 17px; }
+.track-payment-pending summary { color: var(--green-dark); cursor: pointer; font-weight: 600; }
+.track-payment-pending svg { margin: 12px auto 0; }
+.track-qr-copy small, .track-link-actions small { font-size: 13px; color: var(--qp-muted); }
+.track-card .track-warning { color: #854808; }
+.track-card .track-receipt { background: #eef9f2; color: #163f30; }
+.track-receipt h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 17px; }
+.track-receipt dl { display: grid; gap: 6px; margin: 0; }
+.track-receipt dl > div { display: flex; justify-content: space-between; gap: 8px; }
+.track-receipt dd { text-align: right; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+.track-receipt dl > div:first-child { font-size: 17px; }
+.track-card .flow-button { justify-self: start; }
+@media (max-width: 499px) {
+  .track-card .track-qr { text-align: center; justify-items: center; padding: 12px; gap: 8px; }
+  .track-qr-copy .flow-button { justify-self: center; }
+  .track-timeline li { text-align: center; }
+  .track-link-actions > div .flow-button { flex: 1 1 100%; }
+  .track-receipt dl > div { font-size: 13px; }
+}

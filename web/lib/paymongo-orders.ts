@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { DocumentsUnavailableError } from "@/lib/document-cleanup";
 import { attachPaymongoQr, createPaymongoIntent, paymongoMerchant, paymongoQrImage, paymongoQrSeconds, retrievePaymongoIntent } from "@/lib/paymongo";
 import { findPickupOrder, paymentConfirmationError, type readPickupDetails } from "@/lib/pickup-order";
-import { checkOrderBeforePayment } from "@/lib/print-preflight";
+import { checkOrderBeforePayment, confirmPrinterDelay } from "@/lib/print-preflight";
 import { printTransaction } from "@/lib/print-dispatch";
 import { assertShopAcceptingOrders, printAmount, QuoteChangedError, quotePrintOrder } from "@/lib/print-quote";
 import { PaymentQueueError, queuePayment, type PaymentQuote } from "@/lib/queue-payment";
@@ -42,10 +42,10 @@ export function counterPaymongoPayment(attempt: Attempt) {
 }
 
 export async function reservePaymongoOrder({
-  merchant, shopId, pickup, totalCents, quotedShopId, quotedRevision,
+  merchant, shopId, pickup, totalCents, quotedShopId, quotedRevision, acceptedDelay,
 }: {
   merchant: Merchant; shopId: number; pickup: NonNullable<ReturnType<typeof readPickupDetails>>;
-  totalCents: unknown; quotedShopId: unknown; quotedRevision: unknown;
+  totalCents: unknown; quotedShopId: unknown; quotedRevision: unknown; acceptedDelay?: unknown;
 }) {
   return printTransaction(async (connection) => {
     const result = await findPickupOrder(connection, shopId, pickup, true);
@@ -64,7 +64,7 @@ export async function reservePaymongoOrder({
     }
     const quote = job.shop_id === null ? await quotePrintOrder(connection, job.id, shopId, true) : null;
     if (!quote) await assertShopAcceptingOrders(connection, shopId, true);
-    await checkOrderBeforePayment(connection, job.id, shopId, quote?.settings);
+    confirmPrinterDelay(await checkOrderBeforePayment(connection, job.id, shopId, quote?.settings), acceptedDelay);
     const amount = quote?.totalCents ?? Math.round(Number(job.total_price) * 100);
     if (quotedShopId !== shopId || totalCents !== amount || (quote && quotedRevision !== quote.revision)) throw new QuoteChangedError();
     if (amount < 100) throw new PaymongoOrderError("QR Ph requires a total of at least ₱1.00.");

@@ -40,8 +40,8 @@ export type PrintShop = {
   }[];
 };
 
-async function printCatalog(shopId?: number) {
-  const [rows] = await db.query<(RowDataPacket & {
+async function printCatalog(shopId?: number, connection: Pick<typeof db, "query"> = db) {
+  const [rows] = await connection.query<(RowDataPacket & {
     shop_id: number; shop_name: string; description: string | null; address: string; contact_number: string | null; is_active: number;
     service_id: number; service_name: string; price_id: number; color_mode: PrintPrice["colorMode"]; paper_size: string | null; price: string;
   })[]>(`SELECT s.id AS shop_id, s.shop_name, s.description, s.address, s.contact_number, s.is_active,
@@ -65,8 +65,8 @@ export function summarizePrintRates(prices: Pick<PrintPrice, "colorMode" | "pric
   });
 }
 
-export async function readShopPrintRates(shopId: number) {
-  return summarizePrintRates((await printCatalog(shopId)).map((row) => ({ colorMode: row.color_mode, price: Number(row.price) })));
+export async function readShopPrintRates(shopId: number, connection: Pick<typeof db, "query"> = db) {
+  return summarizePrintRates((await printCatalog(shopId, connection)).map((row) => ({ colorMode: row.color_mode, price: Number(row.price) })));
 }
 
 export async function listPrintShops(includeLive = false): Promise<PrintShop[]> {

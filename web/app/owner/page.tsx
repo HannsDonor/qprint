@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import OwnerShell from "@/components/owner-shell";
 import { getOwnerContext, getOwnerDashboardData, getOwnerDashboardSetup, type OwnerContext } from "@/lib/owner-data";
 import DashboardRevenue from "./dashboard-revenue";
+import OrderDayRefresh from "./order-day-refresh";
 
 type DashboardQuery = Promise<{ period?: string | string[]; date?: string | string[] }>;
 
@@ -82,14 +83,15 @@ async function DashboardStats({ shopId, searchParams }: { shopId: number; search
   const data = await getOwnerDashboardData(shopId, period, date);
   const { metrics } = data;
   const cards = [
-    { label: "Total print orders", value: Number(metrics.totalOrders ?? 0), icon: ClipboardList },
+    { label: "Orders today", value: Number(metrics.totalOrders ?? 0), icon: ClipboardList },
     { label: "Awaiting payment", value: Number(metrics.awaitingPayment ?? 0), icon: Clock3 },
     { label: "Waiting to print", value: Number(metrics.waitingToPrint ?? 0), icon: Printer },
     { label: "Orders ready", value: Number(metrics.readyForPickup ?? 0), icon: PackageCheck },
   ];
   return (
     <>
-      <section className="owner-metrics" aria-label="Order counts">
+      <OrderDayRefresh today={data.range.today} />
+      <section className="owner-metrics" aria-label="Today's order counts">
         {cards.map(({ label, value, icon: Icon }) => (
           <article className="owner-metric-card" key={label}>
             <div className="owner-metric-icon"><Icon size={19} aria-hidden="true" /></div>
@@ -101,7 +103,10 @@ async function DashboardStats({ shopId, searchParams }: { shopId: number; search
       <DashboardRevenue data={data} />
 
       <section className="recent-orders-panel">
-        <div className="panel-heading"><h2>Recent print orders</h2></div>
+        <div className="panel-heading">
+          <h2>Today’s print orders</h2>
+          <Link className="owner-secondary-link" href="/owner/orders?view=history" prefetch={false}>History <ArrowRight size={16} aria-hidden="true" /></Link>
+        </div>
         {data.recentJobs.length ? (
           <div className="owner-table-wrap">
             <table className="owner-table recent-orders-table" role="table">
@@ -113,7 +118,7 @@ async function DashboardStats({ shopId, searchParams }: { shopId: number; search
                     <td className="order-cell-document" role="cell">{job.document_name ?? "Document"}</td>
                     <td className="order-cell-status" role="cell"><span className={"job-status " + job.status.replaceAll("_", "-")}>{titleStatus(job.status)}</span></td>
                     <td className="order-cell-amount" role="cell">{money(Number(job.total_price))}</td>
-                    <td className="order-cell-date" role="cell">{new Date(job.created_at_seconds * 1000).toLocaleDateString("en-PH", { timeZone: "Asia/Manila", month: "short", day: "numeric" })}</td>
+                    <td className="order-cell-date" role="cell">{new Date(job.created_at_seconds * 1000).toLocaleTimeString("en-PH", { timeZone: "Asia/Manila", hour: "numeric", minute: "2-digit" })}</td>
                   </tr>
                 ))}
               </tbody>
@@ -121,8 +126,8 @@ async function DashboardStats({ shopId, searchParams }: { shopId: number; search
           </div>
         ) : (
           <div className="owner-empty-state">
-            <strong>No print orders yet</strong>
-            <p>Customer orders will appear here.</p>
+            <strong>No orders today</strong>
+            <p>Find earlier orders in History.</p>
           </div>
         )}
       </section>

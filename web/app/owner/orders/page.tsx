@@ -5,7 +5,8 @@ import OwnerShell from "@/components/owner-shell";
 import { getOwnerContext, getOwnerOrders } from "@/lib/owner-data";
 import { collectedFileRetentionHours, paidFileRetentionDays, paymentWindowHours } from "@/lib/order-retention";
 import { paymongoMerchant } from "@/lib/paymongo";
-import OrdersList, { OrderDayRefresh } from "./orders-list";
+import OrdersList from "./orders-list";
+import OrderDayRefresh from "../order-day-refresh";
 import "./orders.css";
 
 type Props = PageProps<"/owner/orders">;

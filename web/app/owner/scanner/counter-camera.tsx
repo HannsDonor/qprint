@@ -29,7 +29,7 @@ async function listCameras() {
   return (devices ?? []).filter((device) => device.kind === "videoinput" && device.deviceId);
 }
 
-export function useCounterCamera(paused: boolean, onRead: (code: string) => void) {
+export function useCounterCamera(paused: boolean, onRead: (code: string) => void, upload: React.ReactNode) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const reader = useRef<ReturnType<typeof createQrReader> | null>(null);
@@ -179,8 +179,8 @@ export function useCounterCamera(paused: boolean, onRead: (code: string) => void
     <Card className="scanner-card">
       <CardHeader className="scanner-card-header">
         <div>
-          <CardTitle className="scanner-card-title"><ScanLine /> Counter scanner</CardTitle>
-          <CardDescription>Scan from any shop page. Stop the scanner to keep the camera off.</CardDescription>
+          <CardTitle className="scanner-card-title"><ScanLine /> Scan the customer’s order QR</CardTitle>
+          <CardDescription>Scan once for payment and again when the customer receives the prints.</CardDescription>
         </div>
         <Badge variant={ready ? "default" : "secondary"} className="scanner-status-badge" role="status">{label}</Badge>
       </CardHeader>
@@ -202,6 +202,7 @@ export function useCounterCamera(paused: boolean, onRead: (code: string) => void
             {state === "off"
               ? <Button type="button" onClick={toggle}><Camera /> Start camera</Button>
               : <Button type="button" variant="outline" onClick={toggle}><StopCircle /> Stop scanner</Button>}
+            {upload}
           </div>
           {error && <p className="scanner-error" role="alert">{error}</p>}
         </div>

@@ -494,7 +494,16 @@ export default function OrderFlow({ shopId, badge }: { shopId?: number; badge?: 
     return () => lifetime.abort();
   }, []);
 
-  const step = orderResult ? 2 : reviewing ? 1 : 0;
+  if (orderResult) return <div className="track-shell order-submitted">
+    <h2 ref={stepHeading} tabIndex={-1} className="sr-only">Order created</h2>
+    <OrderConfirmation order={orderResult} files={files.map(({ source }) => source)}
+      estimate={preferredShop && estimatedTotal !== null ? `Original estimate at ${preferredShop.name} · ${money.format(estimatedTotal / 100)}` : undefined} />
+    {driveClientId && <GoogleOrderBackup clientId={driveClientId} order={backupOrder} canRestore={false} onRestore={restoreOrder} />}
+    <button type="button" className="flow-button" onClick={startOver}>Print more files <ArrowRight size={17} aria-hidden="true" /></button>
+  </div>;
+  const step = reviewing ? 1 : 0;
+  const sheetsTotal = counts.black_white + counts.colored;
+  const sheetLabel = `${sheetsTotal} ${sheetsTotal === 1 ? "sheet" : "sheets"}`;
   const fileSummary = reviewing && <div className="review-files">
     {files.map((item, index) => {
       const colored = colorPlan[index];
@@ -502,7 +511,7 @@ export default function OrderFlow({ shopId, badge }: { shopId?: number; badge?: 
         <span title={item.source.name}>{item.source.name}</span>
         <div className="review-file-actions">
           <strong>{describePages(item)}</strong>
-          {!orderResult && !submission && <button type="button" className="flow-button" aria-label={`Edit ${item.source.name}`} onClick={() => {
+          {!submission && <button type="button" className="flow-button" aria-label={`Edit ${item.source.name}`} onClick={() => {
             fileToFocus.current = item.id;
             goToReview(false);
           }}>Edit file</button>}
@@ -516,7 +525,7 @@ export default function OrderFlow({ shopId, badge }: { shopId?: number; badge?: 
   </div>;
   return (
     <>
-      {badge && !orderResult && <ShopBadge {...badge} />}
+      {badge && <ShopBadge {...badge} />}
       {driveClientId && <GoogleOrderBackup clientId={driveClientId} order={backupOrder} canRestore={step === 0 && uploads.length === 0} onRestore={restoreOrder} />}
       <ol className="order-flow-steps" aria-label="Print progress" role="list">
         {["Documents", "Review", "QR code"].map((label, index) => <li key={label} aria-current={index === step ? "step" : undefined} data-complete={index < step || undefined}>
@@ -524,7 +533,7 @@ export default function OrderFlow({ shopId, badge }: { shopId?: number; badge?: 
           <span>{label}{index < step && <span className="sr-only"> completed</span>}</span>
         </li>)}
       </ol>
-      <div className="order-content">
+      <div className="order-content" data-review={reviewing || undefined}>
         <section className="order-main-card order-step-card" key={step} data-step={step}>
           {!reviewing && <div className="order-documents" data-dragging={isDragging || undefined}
               onDragOver={(event) => event.preventDefault()}
@@ -659,13 +668,13 @@ export default function OrderFlow({ shopId, badge }: { shopId?: number; badge?: 
             colors={pagePrintColors} defaultColors={defaults} checkingColors={checkingColors}
             pageOverrides={pageOverrides} onColor={markPageColor} onReset={resetPageColors} onClose={() => setPreviewFileId(null)} />}
 
-          {reviewing && !orderResult && <>
+          {reviewing && <>
             <div className="card-heading">
               <h2 ref={stepHeading} tabIndex={-1}>Review files</h2>
             </div>
             {fileSummary}
             <div className="order-summary">
-              <div><strong>{selectedPageCount} selected {selectedPageCount === 1 ? "page" : "pages"} · {counts.black_white + counts.colored} sheets</strong></div>
+              <div><strong>{selectedPageCount} selected {selectedPageCount === 1 ? "page" : "pages"} · {sheetLabel}</strong></div>
             </div>
             {colorStatus}
             <fieldset className="order-processing" disabled={isSubmitting || !!submission}>
@@ -675,22 +684,13 @@ export default function OrderFlow({ shopId, badge }: { shopId?: number; badge?: 
               </label>
               <label><input type="radio" name="print-speed" checked={priority} disabled={!priorityAvailable} onChange={() => setPriority(true)} />
                 <span><strong><Zap size={16} aria-hidden="true" /> Priority printing</strong>
-                  <small>{priorityAvailable ? "Moves ahead of standard jobs after payment. Fees vary by shop."
+                  <small>{priorityAvailable ? "Moves ahead of waiting standard jobs after payment. Fees vary by shop."
                     : shops === undefined ? "Checking participating shops…" : shops === null ? "Couldn’t check which shops offer priority."
                       : "No open shops offer priority for these settings."}</small></span>
               </label>
             </fieldset>
+            <p className="review-next">Your order QR works at participating shops for one hour. Pay at the counter, then follow your print progress here.</p>
             {validCopies && !checkingColors && <PrintEstimates shops={shops} runs={paperEstimates} preferredShopId={shopId} priority={priority} />}
-          </>}
-
-          {orderResult && <>
-            <div className="card-heading">
-              <h2 ref={stepHeading} tabIndex={-1}>QR code</h2>
-            </div>
-            {badge && <ShopBadge {...badge} />}
-            <OrderConfirmation order={orderResult} files={files.map(({ source }) => source)} />
-            {files.length > 1 && fileSummary}
-            {validCopies && <PrintEstimates shops={shops} runs={paperEstimates} preferredShopId={shopId} priority={Boolean(orderResult.priority)} />}
           </>}
 
           {error && <p className="inline-error" role="alert">{error}</p>}
@@ -699,20 +699,19 @@ export default function OrderFlow({ shopId, badge }: { shopId?: number; badge?: 
               : "Some files were skipped. Continue with the files listed above."}
           </p>}
           <div className="wizard-actions" data-mobile-review={!reviewing && files.length > 0 || undefined}>
-            {reviewing && !orderResult && !submission && <button type="button" className="flow-button back-button" disabled={isSubmitting} onClick={() => goToReview(false)}><ArrowLeft size={16} aria-hidden="true" /> Back to settings</button>}
+            {reviewing && !submission && <button type="button" className="flow-button back-button" disabled={isSubmitting} onClick={() => goToReview(false)}><ArrowLeft size={16} aria-hidden="true" /> Back to settings</button>}
             {!reviewing && <>
-              {files.length > 0 && <small className="mobile-print-total">{validCopies ? `${counts.black_white + counts.colored} sheets` : "Check copies"}
+              {files.length > 0 && <small className="mobile-print-total">{validCopies ? sheetLabel : "Check copies"}
                 {estimatedTotal !== null && <> · Est. {money.format(estimatedTotal / 100)}</>}</small>}
               <button type="button" className="continue-button" disabled={isReading || !files.length} onClick={() => reviewOrder(hasMissingFiles)}>
                 {hasMissingFiles && files.length ? `Continue with ${files.length} ${files.length === 1 ? "file" : "files"}` : "Review files"}
                 <ArrowRight size={17} aria-hidden="true" />
               </button>
             </>}
-            {reviewing && !orderResult && <button type="button" className="continue-button" disabled={isSubmitting || (!submission && (checkingColors || !validPageSelection || !validCopies || (priority && !priorityAvailable)))} onClick={createOrder}>
+            {reviewing && <button type="button" className="continue-button" disabled={isSubmitting || (!submission && (checkingColors || !validPageSelection || !validCopies || (priority && !priorityAvailable)))} onClick={createOrder}>
               {isSubmitting ? <><LoaderCircle className="motion-safe:animate-spin" size={18} aria-hidden="true" /> Creating your QR…</> : <>{submission ? "Retry getting your QR" : "Get QR code"} <ArrowRight size={17} aria-hidden="true" /></>}
             </button>}
             <span className="sr-only" role="status">{isSubmitting ? "Creating your QR code." : ""}</span>
-            {orderResult && <button type="button" className="flow-button" onClick={startOver}>Print more files <ArrowRight size={17} aria-hidden="true" /></button>}
           </div>
         </section>
 

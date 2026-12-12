@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { formatExpiryCountdown } from "@/lib/expiry-countdown";
@@ -18,23 +17,6 @@ type Order = {
 const placed = new Intl.DateTimeFormat("en-PH", {
   timeZone: "Asia/Manila", year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
 });
-
-export function OrderDayRefresh({ today }: { today: string }) {
-  const router = useRouter();
-  useEffect(() => {
-    const midnight = Date.parse(today + "T00:00:00+08:00") + 86_400_000;
-    function refresh() {
-      if (Date.now() >= midnight && !document.hidden) router.refresh();
-    }
-    const timer = window.setTimeout(refresh, Math.max(0, midnight - Date.now() + 100));
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [router, today]);
-  return null;
-}
 
 function money(amount: number) {
   return new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" }).format(amount);
@@ -78,18 +60,24 @@ export default function OrdersList({ initialOrders, manualGcash }: { initialOrde
   async function updatePayment(order: Order, status: "paid" | "failed", paymentMethod?: "cash" | "gcash") {
     if (busyId !== null) return;
     const method = paymentMethod === "gcash" ? "GCash" : "cash";
-    if (status === "paid" && !window.confirm(`Confirm ${money(order.totalPrice)} received in ${method} for ${order.job_code}? This adds the order to the printing queue.`)) return;
+    if (status === "paid" && !window.confirm(`${method === "GCash" ? "Check the shop’s GCash account. " : ""}Confirm ${money(order.totalPrice)} received in ${method} for ${order.job_code}? This adds the order to the printing queue.`)) return;
     const jobId = order.id;
     setBusyId(jobId);
     setError("");
     setNotice("");
     try {
-      const response = await fetch("/api/owner/orders/payment", {
+      const submit = (acceptedDelay?: string) => fetch("/api/owner/orders/payment", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jobId, status, paymentMethod, cashReceived: status === "paid" && paymentMethod === "cash" }),
+        body: JSON.stringify({ jobId, status, paymentMethod, acceptedDelay, cashReceived: status === "paid" && paymentMethod === "cash" }),
       });
-      const body = await response.json();
+      let response = await submit();
+      let body = await response.json();
+      if (response.status === 409 && body.delay) {
+        if (!window.confirm(`${body.delay}. Has the customer agreed to wait for printing?`)) return;
+        response = await submit(body.delay);
+        body = await response.json();
+      }
       if (!response.ok) throw new Error(body.error ?? "Could not update payment status.");
       setOrders((current) => current.map((order) => order.id === jobId
         ? { ...order, payment_status: status, status: status === "paid" ? "queued" : "failed" }
@@ -112,12 +100,12 @@ export default function OrdersList({ initialOrders, manualGcash }: { initialOrde
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ jobId: order.id, action: "collect" }),
       });
-      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? "Could not confirm the handover.");
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? "Could not complete this order.");
       setOrders((current) => current.map((item) => item.id === order.id
         ? { ...item, status: "completed", document_name: null, retainedFiles: [] } : item));
-      setNotice(`${order.job_code} completed. Customer receipt confirmed.`);
+      setNotice(`${order.job_code} completed. Customer received the prints.`);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not confirm the handover.");
+      setError(failure instanceof Error ? failure.message : "Could not complete this order.");
     } finally {
       dialog.current?.close();
       setBusyId(null);
@@ -128,7 +116,7 @@ export default function OrdersList({ initialOrders, manualGcash }: { initialOrde
     <div>
       <dialog ref={dialog} className="orders-confirm" aria-labelledby="orders-confirm-title"
         onCancel={event => { if (busyId !== null) event.preventDefault(); }} onClose={() => setSelected(null)}>
-        <h2 id="orders-confirm-title">Did the customer receive the prints?</h2>
+        <h2 id="orders-confirm-title">Has the customer received their printed documents?</h2>
         {selected && <>
           <p><strong>{selected.job_code}</strong> · {money(selected.totalPrice)}<br />Ordered {placed.format(new Date(selected.created_at))}</p>
           <p>Confirm only after giving the prints to the customer. This completes the order and schedules any remaining files for deletion.</p>
